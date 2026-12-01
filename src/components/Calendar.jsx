@@ -28,7 +28,7 @@ const MILESTONES = [3, 7, 14, 21, 30, 50, 100, 200, 365];
 // TICKING A DAILY
 // ======================================================================
 // Tick or untick a daily for a date. Only the big moments get a comment.
-// Allow ticking or unticking through two days ago.
+// Allow ticking or unticking until 6 a.m. the day after the daily is due.
 export function toggleDaily(daily, date, today) {
   if (!canCompleteDailyOn(date, today)) return;
 
@@ -70,7 +70,7 @@ export function toggleDaily(daily, date, today) {
 // ======================================================================
 // One circle ring per daily, nested inside each other. More dailies = thinner rings.
 // Clicking a ring ticks that daily.
-function BigRing({ s, date, today }) {
+function BigRing({ s, date, today, now }) {
   const dailies = dailiesOn(s, date);
   const count = dailies.length;
   const doneCount = dailies.filter((d) => isDone(s, d.id, date)).length;
@@ -118,7 +118,7 @@ function BigRing({ s, date, today }) {
             <g key={daily.id} transform="rotate(-90 100 100)">
               {/* The grey track. It is also the clickable area. */}
               <circle
-                className={'track hit' + (!canCompleteDailyOn(date, today) ? ' locked' : '')}
+                className={'track hit' + (!canCompleteDailyOn(date, today, now) ? ' locked' : '')}
                 cx="100"
                 cy="100"
                 r={radius}
@@ -339,7 +339,7 @@ function useMarks(s, weeks, today) {
 // ======================================================================
 // ONE ROW IN THE DAILIES LIST
 // ======================================================================
-function DailyRow({ s, daily, date, today, onEdit }) {
+function DailyRow({ s, daily, date, today, now, onEdit }) {
   const isOn = isDone(s, daily.id, date);
   const streak = streakOf(s, daily.id, today);
 
@@ -367,7 +367,7 @@ function DailyRow({ s, daily, date, today, onEdit }) {
         style={{ '--c': daily.color }}
         aria-pressed={isOn}
         aria-label={daily.name}
-        disabled={!canCompleteDailyOn(date, today)}
+        disabled={!canCompleteDailyOn(date, today, now)}
         onClick={() => toggleDaily(daily, date, today)}
       />
       {/* Clicking the name opens the editor (rename and change colour). */}
@@ -450,6 +450,18 @@ export default function Calendar({ today, day, setDay, open, editDaily }) {
   const sync = useSync(); // are we signed in / syncing?
 
   const [month, setMonth] = useState(false); // false = two weeks, true = five weeks around today
+  const [now, setNow] = useState(Date.now);
+
+  // Refresh the lock state while the app stays open, and as soon as it becomes visible again.
+  useEffect(() => {
+    const refresh = () => setNow(Date.now());
+    const timer = setInterval(refresh, 30_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, []);
 
   const shown = day ?? today;                              // the day the big ring shows
   const weeks = useMemo(() => calendarWeeks(today, month), [today, month]);
@@ -494,7 +506,7 @@ export default function Calendar({ today, day, setDay, open, editDaily }) {
         <DateStamp date={shownDate} live={shown === today} />
       </header>
 
-      <BigRing s={s} date={shown} today={today} />
+      <BigRing s={s} date={shown} today={today} now={now} />
 
       <div className="cal">
         {/* The row of letters: S M T W T F S */}
@@ -541,7 +553,7 @@ export default function Calendar({ today, day, setDay, open, editDaily }) {
         <ul className="daily-list">
           <AnimatePresence initial={false}>
             {dailies.map((daily) => (
-              <DailyRow key={daily.id} s={s} daily={daily} date={shown} today={today} onEdit={editDaily} />
+              <DailyRow key={daily.id} s={s} daily={daily} date={shown} today={today} now={now} onEdit={editDaily} />
             ))}
           </AnimatePresence>
         </ul>

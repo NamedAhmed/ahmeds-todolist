@@ -3,11 +3,22 @@ import { describe, expect, it } from 'vitest';
 import { canCompleteDailyOn, dailiesOn, occursOn, reminderOccursOn } from './lib.js';
 
 describe('canCompleteDailyOn', () => {
-  it('allows today and the previous two days, but not earlier dates', () => {
-    expect(canCompleteDailyOn('2026-11-03', '2026-11-03')).toBe(true);
-    expect(canCompleteDailyOn('2026-11-02', '2026-11-03')).toBe(true);
-    expect(canCompleteDailyOn('2026-11-01', '2026-11-03')).toBe(true);
-    expect(canCompleteDailyOn('2026-10-31', '2026-11-03')).toBe(false);
+  it('allows today and future dates', () => {
+    const now = new Date(2026, 10, 3, 12).getTime();
+    expect(canCompleteDailyOn('2026-11-03', '2026-11-03', now)).toBe(true);
+    expect(canCompleteDailyOn('2026-11-04', '2026-11-03', now)).toBe(true);
+  });
+
+  it('allows yesterday until 6 a.m. the next day', () => {
+    const yesterday = '2026-11-02';
+    const today = '2026-11-03';
+    expect(canCompleteDailyOn(yesterday, today, new Date(2026, 10, 3, 5, 59).getTime())).toBe(true);
+    expect(canCompleteDailyOn(yesterday, today, new Date(2026, 10, 3, 6).getTime())).toBe(false);
+  });
+
+  it('locks dates older than yesterday', () => {
+    const now = new Date(2026, 10, 3, 5).getTime();
+    expect(canCompleteDailyOn('2026-11-01', '2026-11-03', now)).toBe(false);
   });
 });
 

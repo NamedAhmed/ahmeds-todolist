@@ -47,9 +47,15 @@ export function addDays(text, howMany) {
   return ymd(date);
 }
 
-// Dailies can be completed late, but only within the past two days.
-export function canCompleteDailyOn(date, today) {
-  return date >= addDays(today, -2);
+// Dailies can be completed late until 6 a.m. local time on the following day.
+// Today and future dates remain available; older dates are locked.
+export function canCompleteDailyOn(date, today, now = Date.now()) {
+  if (date >= today) return true;
+
+  const cutoff = toDate(date);
+  cutoff.setDate(cutoff.getDate() + 1);
+  cutoff.setHours(6, 0, 0, 0);
+  return now < cutoff.getTime();
 }
 
 // How many days is a after b? (negative if a is before b)
