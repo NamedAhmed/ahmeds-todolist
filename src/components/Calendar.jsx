@@ -506,60 +506,62 @@ export default function Calendar({ today, day, setDay, open, editDaily }) {
         <DateStamp date={shownDate} live={shown === today} />
       </header>
 
-      <BigRing s={s} date={shown} today={today} now={now} />
+      <div className="calendar-scroll">
+        <BigRing s={s} date={shown} today={today} now={now} />
 
-      <div className="cal">
-        {/* The row of letters: S M T W T F S */}
-        <div className="cal-head">
-          {DOW.map((name) => (
-            <span key={name} className="mono">
-              {name[0]}
-            </span>
-          ))}
-        </div>
-
-        {/* The grid of days */}
-        <motion.div
-          className="cal-grid"
-          layout
-          onKeyDown={walkWithArrowKeys}
-          transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-        >
-          {dates.map((date) => (
-            <DayCell
-              key={date}
-              s={s}
-              date={date}
-              today={today}
-              selected={day === date}
-              marks={marks}
-              tabbable={date === tabDate}
-              onPick={pickDay}
-            />
-          ))}
-        </motion.div>
-
-        <button className="btn-ghost cal-toggle" onClick={() => setMonth(!month)} aria-label={month ? 'Show two weeks' : 'Show five weeks'} title={month ? 'Show two weeks' : 'Show five weeks'}>
-          <Icon name={month ? 'chevronUp' : 'chevronDown'} size={16} />
-        </button>
-      </div>
-
-      {/* The list of dailies */}
-      <div className="dailies">
-        <div className="mini-head">
-          <span className="mono">Dailies{dailiesSuffix}</span>
-        </div>
-
-        <ul className="daily-list">
-          <AnimatePresence initial={false}>
-            {dailies.map((daily) => (
-              <DailyRow key={daily.id} s={s} daily={daily} date={shown} today={today} now={now} onEdit={editDaily} />
+        <div className="cal">
+          {/* The row of letters: S M T W T F S */}
+          <div className="cal-head">
+            {DOW.map((name) => (
+              <span key={name} className="mono">
+                {name[0]}
+              </span>
             ))}
-          </AnimatePresence>
-        </ul>
+          </div>
 
-        {dailies.length === 0 && <p className="empty small">{empties.dailies}</p>}
-        <AddDaily s={s} today={today} />
+          {/* The grid of days */}
+          <motion.div
+            className="cal-grid"
+            layout
+            onKeyDown={walkWithArrowKeys}
+            transition={{ type: 'spring', stiffness: 300, damping: 30 }}
+          >
+            {dates.map((date) => (
+              <DayCell
+                key={date}
+                s={s}
+                date={date}
+                today={today}
+                selected={day === date}
+                marks={marks}
+                tabbable={date === tabDate}
+                onPick={pickDay}
+              />
+            ))}
+          </motion.div>
+
+          <button className="btn-ghost cal-toggle" aria-expanded={month} onClick={() => setMonth(!month)} aria-label={month ? 'Show two weeks' : 'Show five weeks'} title={month ? 'Show two weeks' : 'Show five weeks'}>
+            <Icon name={month ? 'chevronUp' : 'chevronDown'} size={16} />
+          </button>
+        </div>
+
+        {/* The list of dailies */}
+        <div className="dailies">
+          <div className="mini-head">
+            <span className="mono">Dailies{dailiesSuffix}</span>
+          </div>
+
+          <ul className="daily-list">
+            <AnimatePresence initial={false}>
+              {dailies.map((daily) => (
+                <DailyRow key={daily.id} s={s} daily={daily} date={shown} today={today} now={now} onEdit={editDaily} />
+              ))}
+            </AnimatePresence>
+          </ul>
+
+          {dailies.length === 0 && <p className="empty small">{empties.dailies}</p>}
+          <AddDaily s={s} today={today} />
+        </div>
       </div>
 
       {/* The buttons at the bottom of the column */}

@@ -1,6 +1,6 @@
 // Tests for which notifications get scheduled (buildSchedule in push.js). Run with: npm test
 import { beforeEach, describe, expect, it } from 'vitest';
-import { commit, getState, resetAll } from './store.js';
+import { commit, getState, resetAll, resolveConflicts, chooseVersion } from './store.js';
 import { buildSchedule } from './push.js';
 import { addDays, todayStr } from './lib.js';
 
@@ -41,6 +41,17 @@ describe('buildSchedule', () => {
     expect(early).toHaveLength(1);
     expect(early[0].body).toBe('In 1 hour: Due at 3 PM');
     expect(new Date(early[0].fire_at).getHours()).toBe(14);
+  });
+
+  it('keeps the remote schedule until an edited reminder conflict is decided', () => {
+    const rule = { type: 'once', date: tomorrow };
+    commit('edit', [{ t: 'reminders', id: 'r', patch: { title: 'Edited', rule, time: '14:00' } }]);
+    resolveConflicts([{ t: 'reminders', id: 'r', row: {
+      updated_at: 'next', data: { title: 'Original', rule, time: '08:00' },
+    } }]);
+    expect(buildSchedule(getState(), '')).toMatchObject([{ title: 'Original', body: 'Reminder for 8 AM' }]);
+    chooseVersion('reminders', getState().reminders.r, 'local');
+    expect(buildSchedule(getState(), '')).toMatchObject([{ title: 'Edited', body: 'Reminder for 2 PM' }]);
   });
 
   it('nothing in the past', () => {

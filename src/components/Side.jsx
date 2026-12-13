@@ -10,7 +10,7 @@
 
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors } from '@dnd-kit/core';
+import { DndContext, KeyboardSensor, MouseSensor, TouchSensor, closestCenter, useSensor, useSensors } from '@dnd-kit/core';
 import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { all, commit, getState, uid, useStore } from '../store.js';
@@ -40,28 +40,45 @@ function Editor({ note }) {
 
   // What is currently in the editor (an unsaved change from a moment ago wins over what is stored).
   const waiting = pendingText(note.id);
-  const [title, setTitle] = useState(waiting?.title ?? note.title);
-  const [md] = useState(() => waiting?.md ?? noteMd(note)); // only read when the editor opens; the editor owns the text after that
+  const [title, setTitle] = useState(waiting?.title ?? note.title ?? '');
+  const md = waiting?.md ?? noteMd(note);
+  const currentText = useRef(md);
   const [saved, setSaved] = useState('');
   const [history, setHistory] = useState(false);
   const [revision, setRevision] = useState(0); // bumped to open the editor again on restored text
   const blockArea = useRef(null);
   const savedLabel = useRef();
 
-  // Leaving the note (or switching editor) writes what is waiting.
-  useEffect(() => () => flushNoteSaves(), []);
+  useEffect(() => () => {
+    clearTimeout(savedLabel.current);
+    flushNoteSaves();
+  }, []);
 
-  function onMd(text) {
+  // Undo, History and remote changes can replace the open document. Only reset the
+  // editor for external edits, never for the user's own autosave (it moves the caret).
+  useEffect(() => {
+    setTitle(waiting?.title ?? note.title ?? '');
+    if (md !== currentText.current) {
+      currentText.current = md;
+      setRevision(n => n + 1);
+    }
+  }, [md, note.title, waiting]);
+
+  function queue(change) {
     setSaved('Saving…');
-    queueNoteSave(note.id, { md: text });
+    queueNoteSave(note.id, change);
     clearTimeout(savedLabel.current);
     savedLabel.current = setTimeout(() => setSaved('Saved'), 600);
   }
 
+  function onMd(text) {
+    currentText.current = text;
+    queue({ md: text });
+  }
+
   function onTitleChange(event) {
     setTitle(event.target.value);
-    setSaved('Saving…');
-    queueNoteSave(note.id, { title: event.target.value });
+    queue({ title: event.target.value });
   }
 
   // Enter in the title jumps into the text.
@@ -75,7 +92,7 @@ function Editor({ note }) {
   function trashNote() {
     flushNoteSaves();
     commit('note trashed', [{ t: 'notes', id: note.id, patch: { trashed: Date.now() } }]);
-    toast(quip('noteDeleted', note.title), { undoable: true });
+    toast(quip('noteDeleted', title), { undoable: true });
   }
 
   // Bring back an earlier copy. The text as it is now is kept in the history first.
@@ -87,7 +104,6 @@ function Editor({ note }) {
     patch.versions = [{ at: now, md: noteMd(latest) }, ...(latest.versions || []).filter((v) => v !== version)].slice(0, 10);
     commit('note restored', [{ t: 'notes', id: note.id, patch }]);
     setHistory(false);
-    setRevision((n) => n + 1);
   }
 
   const Body = { rich: RichEditor, blocks: BlocksEditor, markdown: MarkdownEditor }[noteEditor] ?? BlocksEditor;
@@ -105,11 +121,11 @@ function Editor({ note }) {
       />
       <div className="note-scroll" ref={blockArea}>
         <Suspense fallback={<p className="hint">Loading…</p>}>
-          <Body key={revision} md={revision ? noteMd(getState().notes[note.id]) : md} onMd={onMd} />
+          <Body key={revision} md={md} onMd={onMd} />
         </Suspense>
       </div>
       <footer className="note-foot">
-        <span className="mono">{saved}</span>
+        <span role="status" className="mono">{saved}</span>
         {(note.versions?.length ?? 0) > 0 && (
           <button className="btn-ghost" type="button" onClick={() => setHistory(true)} title="Earlier versions of this note">
             History
@@ -146,18 +162,23 @@ function Editor({ note }) {
 // ======================================================================
 // ONE NOTE IN THE LIST (drag it to move it)
 // ======================================================================
-function NoteItem({ note, active, picked, onPick }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: note.id });
+function NoteItem({ note, active, picked, onPick, onKey, selecting }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: note.id, disabled: selecting });
 
   return (
     <li ref={setNodeRef} style={{ transform: CSS.Translate.toString(transform), transition }} className={isDragging ? 'dragging' : undefined}>
       <button
         type="button"
-        className={'note-item' + (active ? ' active' : '') + (picked ? ' selected' : '')}
+        className={'note-item' + (active && !selecting ? ' active' : '') + (picked ? ' selected' : '')}
         onClick={onPick}
         {...attributes}
         {...listeners}
+        aria-disabled={undefined}
+        aria-pressed={selecting ? picked : active}
+        title={note.title || 'Untitled'}
+        onKeyDownCapture={event => onKey(event, note.id)}
       >
+        {selecting && <span className="note-check" aria-hidden="true">{picked && <Icon name="check" size={14} />}</span>}
         <span className="t">{note.title || 'Untitled'}</span>
         <span className="d">{note.edited_at ? shortDate(ymd(new Date(note.edited_at))) : ''}</span>
       </button>
@@ -192,9 +213,17 @@ export function Notes({ onSearch }) {
 
   // Selecting several notes: Ctrl/Cmd+click, then click more. Delete removes them all.
   const [picked, setPicked] = useState(() => new Set());
-  const clearPicked = () => setPicked(new Set());
+  const [selectMode, setSelectMode] = useState(false);
+  const selecting = selectMode || picked.size > 0;
+  function clearPicked() {
+    setPicked(new Set());
+    setSelectMode(false);
+  }
+  useEffect(() => {
+    if (!selecting) document.querySelector('.note-item.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [active?.id, selecting]);
   function pick(event, id) {
-    if (!(picked.size || event.ctrlKey || event.metaKey)) return setActiveId(id);
+    if (!(selecting || event.ctrlKey || event.metaKey)) return setActiveId(id);
     setPicked((previous) => {
       const next = new Set(previous);
       if (next.has(id)) next.delete(id);
@@ -202,17 +231,32 @@ export function Notes({ onSearch }) {
       return next;
     });
   }
-  function trashPicked() {
+  function trashPicked(ids = picked) {
+    const targets = notes.filter(note => ids.has(note.id));
+    if (!targets.length) return;
     flushNoteSaves();
-    commit('notes trashed', [...picked].map((id) => ({ t: 'notes', id, patch: { trashed: Date.now() } })));
-    toast(`${picked.size} notes moved to Recently Deleted.`, { undoable: true });
+    const trashed = Date.now();
+    commit('notes trashed', targets.map(({ id }) => ({ t: 'notes', id, patch: { trashed } })));
+    toast(targets.length === 1 ? quip('noteDeleted', getState().notes[targets[0].id].title)
+      : `${targets.length} notes moved to Recently Deleted.`, { undoable: true });
     clearPicked();
   }
-
+  function listKey(event, id) {
+    if (event.key === 'Escape' && !dragId) clearPicked();
+    if (event.key !== 'Delete' || (selecting && !picked.size) || dragId || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+    event.preventDefault();
+    const index = notes.findIndex(note => note.id === id);
+    trashPicked(picked.size ? picked : new Set([id]));
+    requestAnimationFrame(() => {
+      const remaining = document.querySelectorAll('.note-item');
+      (remaining[Math.min(index, remaining.length - 1)] ?? document.querySelector('[aria-label="New note"]'))?.focus();
+    });
+  }
 
   // A note picked in the search (see App.jsx).
   useEffect(() => {
     function open(event) {
+      clearPicked();
       setActiveId(event.detail);
     }
     window.addEventListener('todolist:open-note', open);
@@ -220,9 +264,10 @@ export function Notes({ onSearch }) {
   }, []);
   const dragged = notes.find((note) => note.id === dragId);
 
-  // Drag to reorder: press and move a little (4px) and the note lifts; a plain click still selects it.
+  // A short swipe scrolls the note strip. Hold to reorder on touch screens.
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(MouseSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 300, tolerance: 8 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   );
 
@@ -232,6 +277,7 @@ export function Notes({ onSearch }) {
     if (!over || moving.id === over.id) return;
     const from = notes.findIndex((note) => note.id === moving.id);
     const to = notes.findIndex((note) => note.id === over.id);
+    if (from < 0 || to < 0) return;
     const moved = arrayMove(notes, from, to);
 
     const changes = [];
@@ -249,7 +295,9 @@ export function Notes({ onSearch }) {
     commit('note added', [
       { t: 'notes', id, patch: { title: '', md: '', md_at: Date.now(), body: '', blocks: [newBlock()], position: top, edited_at: Date.now() } },
     ]);
+    clearPicked();
     setActiveId(id);
+    requestAnimationFrame(() => document.getElementById('note-title')?.focus());
     sass('noteAdded', [], { chance: 0.5 }); // a rude comment, half the time
   }
 
@@ -258,6 +306,8 @@ export function Notes({ onSearch }) {
       <header className="col-head">
         <h2>Notes</h2>
         <span className="head-actions">
+          {notes.length > 0 && <button className="btn-ghost select-toggle" type="button" aria-pressed={selecting}
+            onClick={() => selecting ? clearPicked() : setSelectMode(true)}>{selecting ? 'Cancel' : 'Select'}</button>}
           <button className="btn-ghost" type="button" onClick={onSearch} aria-label="Search (Ctrl+K)" title="Search (Ctrl+K)">
             <Icon name="search" size={16} />
           </button>
@@ -267,7 +317,7 @@ export function Notes({ onSearch }) {
         </span>
       </header>
 
-      <div className="notes">
+      <div className={'notes' + (selecting ? ' selecting' : '')}>
         {/* The list of notes on the left of the column */}
         <DndContext
           sensors={sensors}
@@ -280,16 +330,16 @@ export function Notes({ onSearch }) {
           <SortableContext items={notes.map((note) => note.id)} strategy={rectSortingStrategy}>
             <ul className="note-list">
               {notes.map((note) => (
-                <NoteItem key={note.id} note={note} active={note.id === active?.id} picked={picked.has(note.id)} onPick={(event) => pick(event, note.id)} />
+                <NoteItem key={note.id} note={note} selecting={selecting} onKey={listKey} active={note.id === active?.id} picked={picked.has(note.id)} onPick={(event) => pick(event, note.id)} />
               ))}
             </ul>
           </SortableContext>
 
-          {picked.size > 0 && (
+          {selecting && (
             <div className="bulk-bar" role="toolbar" aria-label="Selected notes">
-              <span className="mono">{picked.size} selected</span>
-              <button className="btn-ghost danger" type="button" onClick={trashPicked}>
-                Move to Recently Deleted
+              <span className="mono bulk-count" aria-live="polite">{picked.size} <span>selected</span></span>
+              <button className="btn-ghost danger" type="button" disabled={!picked.size} onClick={() => trashPicked()}>
+                <Icon name="trash" size={15} /> Delete
               </button>
             </div>
           )}

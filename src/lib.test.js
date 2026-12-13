@@ -1,6 +1,6 @@
 // Tests for the date maths in lib.js: when a repeating daily or reminder happens. Run with: npm test
 import { describe, expect, it } from 'vitest';
-import { canCompleteDailyOn, dailiesOn, occursOn, reminderOccursOn } from './lib.js';
+import { canCompleteDailyOn, dailiesOn, occursOn, overdueComments, reminderOccursOn } from './lib.js';
 
 describe('canCompleteDailyOn', () => {
   it('allows today and future dates', () => {
@@ -94,5 +94,30 @@ describe('reminderOccursOn', () => {
 
   it('a one-off reminder ignores when it was made', () => {
     expect(reminderOccursOn({ rule: { type: 'once', date: '2026-11-01' }, created: '2026-11-05' }, '2026-11-01')).toBe(true);
+  });
+});
+
+describe('edited schedules', () => {
+  it('does not invent overdue occurrences when the recurrence changes', () => {
+    const reminder = { created: '2026-01-01', scheduleFrom: '2026-12-12', rule: { type: 'weekly', days: [1] } };
+    expect(reminderOccursOn(reminder, '2026-12-07')).toBe(false);
+    expect(reminderOccursOn(reminder, '2026-12-14')).toBe(true);
+  });
+});
+
+describe('overdueComments', () => {
+  it('shows each comment once and skips finished, undated and upcoming tasks', () => {
+    const task = { created: 1000, due: '2026-12-11' };
+    const comments = overdueComments([
+      { ...task, id: 'finished', done: true },
+      { ...task, id: 'first' },
+      { ...task, id: 'duplicate' },
+      { ...task, id: 'older', due: '2026-11-01' },
+      { ...task, id: 'ongoing', due: null },
+      { ...task, id: 'today', due: '2026-12-12' },
+      { ...task, id: 'future', due: '2026-12-13' },
+    ], '2026-12-12');
+    expect([...comments.keys()]).toEqual(['first', 'older']);
+    expect(new Set(comments.values()).size).toBe(2);
   });
 });

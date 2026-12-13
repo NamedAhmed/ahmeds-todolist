@@ -188,6 +188,7 @@ export function ensureTaskCreatedDates() {
 let saveTimer;
 function save() {
   clearTimeout(saveTimer);
+  saveTimer = null;
   try {
     localStorage.setItem(KEY, JSON.stringify(state));
   } catch (error) {
@@ -199,9 +200,13 @@ function emit() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(save, 400);
 }
+export function flushStore() {
+  if (saveTimer != null) save();
+}
+
 if (typeof window !== 'undefined') {
-  window.addEventListener('pagehide', () => saveTimer && save());
-  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && saveTimer && save());
+  window.addEventListener('pagehide', flushStore);
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && flushStore());
 }
 
 // Apply a list of changes to the state, and return the list of changes that would reverse them.
@@ -234,6 +239,9 @@ function apply(changes) {
       item = { ...base, ...change.patch };
     }
 
+    // Undo and subsequent edits must not bypass a pending sync decision.
+    if (previous?._conflict) item._conflict = previous._conflict;
+    else delete item._conflict;
     item._dirty = true; // "this needs uploading"
     // _base = the server's stamp on the version this edit started from (see sync.js). It always comes from what is stored
     // now, never from the change: an undo puts back an old copy of the item, but the server has moved on since.
@@ -260,6 +268,12 @@ export function commit(label, changes) {
 export function deletePermanently(changes) {
   if (!changes.length) return;
 
+  forgetHistory(changes);
+  apply(changes);
+  emit();
+}
+
+function forgetHistory(changes) {
   const keys = new Set(changes.map(({ t, id }) => `${t}:${id}`));
   for (const stack of [undoStack, redoStack]) {
     for (const action of stack) {
@@ -269,9 +283,6 @@ export function deletePermanently(changes) {
     stack.length = 0;
     stack.push(...remaining);
   }
-
-  apply(changes);
-  emit();
 }
 
 // Expire recoverable items after 30 days. Daily records and completions remain as history.
@@ -281,7 +292,7 @@ export function purgeExpiredTrash(now = Date.now()) {
   for (const table of ['tasks', 'dailies', 'reminders', 'notes']) {
     for (const item of allIncludingTrashed(state, table)) {
       const removedAt = trashedTimestamp(item.trashed);
-      if (removedAt !== null && removedAt <= now - TRASH_RETENTION_MS) expired.push({ t: table, id: item.id, removedAt });
+      if (!item._conflict && removedAt !== null && removedAt <= now - TRASH_RETENTION_MS) expired.push({ t: table, id: item.id, removedAt });
     }
   }
   if (!expired.length) return 0;
@@ -317,6 +328,10 @@ export function saveSetting(id, patch) {
 }
 
 // Reverse the last change. Returns its label, or null if there was nothing to undo.
+export function latestAction() {
+  return undoStack.at(-1);
+}
+
 export function undo() {
   const last = undoStack.pop();
   if (!last) return null;
@@ -346,7 +361,7 @@ export function dirtyRecords() {
   const result = [];
   for (const table of TABLES) {
     for (const item of Object.values(state[table])) {
-      if (item._dirty) result.push({ t: table, rec: item });
+      if (item._dirty && !item._conflict) result.push({ t: table, rec: item });
     }
   }
   return result;
@@ -382,7 +397,12 @@ export function applyRemote(rows) {
 
   for (const row of rows) {
     if (!next[row.tbl]) continue;                  // unknown table, ignore
-    if (next[row.tbl][row.id]?._dirty) continue;   // we have a newer local edit, keep it
+    const current = next[row.tbl][row.id];
+    if (current?._conflict && current._conflict.updated_at !== row.updated_at) {
+      next[row.tbl] = { ...next[row.tbl], [row.id]: { ...current, _conflict: row } };
+      changed = true;
+    }
+    if (current?._dirty) continue;   // we have a newer local edit, keep it
 
     let item;
     if (row.deleted) item = { id: row.id, _deleted: true };
@@ -402,36 +422,60 @@ export function applyRemote(rows) {
   }
 }
 
-// Uploads that clashed with a newer version on the server (another device changed or deleted the item while this one
-// was offline). `conflicts` is [{ t, id, row }], `row` being the server's version. The server's version is kept, and for
-// tasks and notes your local edit is kept too, as a new item marked "(conflicted copy)", so no work is ever lost.
-// (Dailies, ticks, reminders and the rest just take the server's version.) Returns how many copies were made.
-export const COPY_TABLES = { tasks: 'title', notes: 'title' };
+// Keep both versions locally until the user decides. In particular, a trashed note
+// stays in Recently Deleted. Only the disputed record is held back from uploads.
+const REVIEW_TABLES = ['notes', 'tasks', 'reminders', 'dailies'];
+export function pendingConflicts(s) {
+  return REVIEW_TABLES.flatMap(t => Object.values(s[t]).filter(item => item._conflict).map(item => ({ t, item })));
+}
+
+// Postgres JSON may reorder keys. Identical values (including a retried upload
+// whose response was lost) need no user decision.
+function canonical(data) {
+  return JSON.stringify(data, (_, value) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
+      : value);
+}
+
 export function resolveConflicts(conflicts) {
   const next = { ...state };
-  let copies = 0;
-
+  let pending = 0;
   for (const { t, id, row } of conflicts) {
     const local = next[t][id];
-    if (!local) continue;
-
-    const field = COPY_TABLES[t];
-    if (field && !local._deleted) {
-      const { _dirty, _base, ...edit } = local;
-      const copyId = uid();
-      const title = String(edit[field] || 'Untitled');
-      next[t] = { ...next[t], [copyId]: { ...edit, id: copyId, [field]: `${title} (conflicted copy)`, _dirty: true } };
-      copies++;
+    if (!local?._dirty) continue;
+    const { _base, _dirty, _deleted, _conflict, id: localId, ...fields } = local;
+    const same = row.deleted ? _deleted : !_deleted && canonical(fields) === canonical(row.data);
+    if (REVIEW_TABLES.includes(t) && !same) {
+      next[t] = { ...next[t], [id]: { ...local, _conflict: row } };
+      pending++;
+    } else {
+      // Completion markers have a fixed identity and cannot be duplicated.
+      const server = row.deleted ? { _deleted: true } : row.data;
+      next[t] = { ...next[t], [id]: { ...server, id, _base: row.updated_at } };
     }
-
-    const server = row.deleted ? { id, _deleted: true } : { ...row.data, id };
-    server._base = row.updated_at;
-    next[t] = { ...next[t], [id]: server };
   }
-
   state = next;
   emit();
-  return copies;
+  return pending;
+}
+
+export function chooseVersion(t, item, choice) {
+  const { id, _conflict: row, _base, _dirty, ...local } = item;
+  if (!row || state[t][id] !== item || !['local', 'server', 'both'].includes(choice)) return false;
+  if (choice === 'both' && (row.deleted || item._deleted || !['notes', 'tasks'].includes(t))) return false;
+  const server = row.deleted ? { _deleted: true } : row.data;
+  const data = choice === 'local' ? { ...local, _dirty: true } : server;
+  const table = { ...state[t], [id]: { ...data, id, _base: row.updated_at } };
+  if (choice === 'both') {
+    const copyId = uid();
+    table[copyId] = { ...local, id: copyId, title: (local.title || 'Untitled') + ' (copy)', _dirty: true };
+  }
+  state = { ...state, [t]: table };
+  // A previous Undo must never silently overwrite the version just chosen.
+  forgetHistory([{ t, id }]);
+  emit();
+  return true;
 }
 
 // Mark everything as needing upload (used the first time you sign in).
@@ -460,7 +504,7 @@ export function exportJson() {
   const out = {};
   for (const table of TABLES) {
     out[table] = allIncludingTrashed(state, table).map((item) => {
-      const { _dirty, _base, ...clean } = item; // leave out the internal fields
+      const { _dirty, _base, _conflict, ...clean } = item; // leave out the internal fields
       return clean;
     });
   }
@@ -500,7 +544,7 @@ export function importJson(text) {
     for (const item of data[table]) {
       // Only real items: an object with a text id, not already deleted.
       if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id || item._deleted) continue;
-      const { _dirty, _base, ...clean } = item;
+      const { _dirty, _base, _conflict, ...clean } = item;
       const existing = state[table][item.id];
       if (existing && !existing._deleted) replaced++;
       else added++;

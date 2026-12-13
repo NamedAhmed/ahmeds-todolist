@@ -23,12 +23,17 @@ const MAX_RESULTS = 24;
 // text that can match too (a note's body).
 function searchable(state) {
   const items = [];
-  for (const task of all(state, 'tasks')) {
+  const tasks = all(state, 'tasks');
+  const steps = new Map();
+  for (const task of tasks) {
+    if (task.parent) steps.set(task.parent, (steps.get(task.parent) || '') + ' ' + task.title);
+  }
+  for (const task of tasks) {
     if (task.parent) continue; // the steps of a project are found through the project
-    items.push({ kind: 'task', id: task.id, label: task.title || '', text: '', done: !!task.done, project: task.kind === 'project' });
+    items.push({ kind: 'task', id: task.id, label: task.title || '', text: (task.note || '') + (steps.get(task.id) || ''), done: !!task.done, project: task.kind === 'project' });
   }
   for (const note of all(state, 'notes')) {
-    items.push({ kind: 'note', id: note.id, label: note.title || 'Untitled', text: note.body || '' });
+    items.push({ kind: 'note', id: note.id, label: note.title || 'Untitled', text: note.md || note.body || '' });
   }
   for (const daily of all(state, 'dailies')) {
     if (daily.archived) continue;
@@ -148,6 +153,7 @@ export default function Search({ onClose, onPick }) {
             role="combobox"
             aria-expanded={results.length > 0}
             aria-controls="search-results"
+            aria-activedescendant={results[index] ? 'search-result-' + index : undefined}
             autoComplete="off"
             spellCheck={false}
           />
@@ -165,6 +171,7 @@ export default function Search({ onClose, onPick }) {
                 <button
                   type="button"
                   role="option"
+                  id={'search-result-' + i}
                   aria-selected={i === index}
                   className={'search-item' + (i === index ? ' picked' : '') + (result.done ? ' done' : '')}
                   tabIndex={-1}

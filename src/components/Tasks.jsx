@@ -26,10 +26,11 @@ import { DndContext, PointerSensor, TouchSensor, closestCenter, pointerWithin, u
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { all, commit, getState, saveSetting, uid, useStore } from '../store.js';
-import { addDays, between, todayStr, diffDays, doneKey, dueInfo, empties, formatTime, headline, isDone, lateJab, parseTyped, pendingOccurrence, progressOf, quip, reminderBlockedUntil, reminderOccursOn, shortDate, subtasksOf, ymd } from '../lib.js';
+import { addDays, between, todayStr, diffDays, doneKey, dueInfo, empties, formatTime, headline, isDone, overdueComments, parseTyped, pendingOccurrence, progressOf, quip, reminderBlockedUntil, reminderOccursOn, shortDate, subtasksOf, ymd } from '../lib.js';
 import { sass, toast } from './Fire.jsx';
 import DragLayer from './DragLayer.jsx';
 import Icon from './Icons.jsx';
+import { duplicateTask, rescheduleTasks } from '../taskActions.js';
 import DatePicker from './DatePicker.jsx';
 import { useAppearance } from '../appearance.js';
 import { storage } from '../storage.js';
@@ -64,7 +65,7 @@ function CheckIcon() {
 function Title({ value, editing, setEditing, onSave }) {
   if (!editing) {
     return (
-      <span className="task-title" onDoubleClick={() => setEditing(true)}>
+      <span className="task-title" title={value} onDoubleClick={() => setEditing(true)}>
         {value}
       </span>
     );
@@ -101,7 +102,18 @@ function RowMenu({ items, open, onOpenChange }) {
   useEffect(() => {
     if (!open) return;
 
-    ref.current.querySelector('[role=menuitem]')?.focus();
+    const menu = ref.current.querySelector('[role=menu]');
+    const list = ref.current.closest('.task-list');
+    const { top, bottom } = ref.current.getBoundingClientRect();
+    const clip = window.matchMedia('(max-width: 900px)').matches ? list.closest('.col') : list;
+    const ceiling = Math.max(0, clip.getBoundingClientRect().top);
+    const floor = Math.min(clip.getBoundingClientRect().bottom, innerHeight);
+    const above = top - ceiling;
+    const below = floor - bottom;
+    const up = menu.scrollHeight + 10 > below && above > below;
+    menu.classList.toggle('menu-up', up);
+    menu.style.maxHeight = Math.max(96, (up ? above : below) - 10) + 'px';
+    menu.querySelector('[role=menuitem]')?.focus({ preventScroll: true });
 
     function close(event) {
       let shouldClose;
@@ -222,6 +234,14 @@ function rowKeys(event, act) {
   if (movement !== undefined && !event.altKey) {
     event.preventDefault();
     stepFocus(li, movement);
+    return;
+  }
+
+  if (li.dataset.task && li.closest('.selecting')) {
+    if (event.key === ' ' || event.key === 'Enter') {
+      event.preventDefault();
+      li.click();
+    }
     return;
   }
 
@@ -359,8 +379,9 @@ function finishTasks(tasks) {
   }
   if (!changes.length) return;
   smooth(() => commit('tasks finished', changes));
-  bumpTasksCompleted(tasks.filter((t) => !t.done).length);
-  toast(`${tasks.length} tasks finished. Look at you go.`, { undoable: true });
+  const count = tasks.filter(t => !t.done).length;
+  bumpTasksCompleted(count);
+  toast(`${count} ${count === 1 ? 'task' : 'tasks'} finished.`, { undoable: true });
 }
 
 function removeTasks(tasks) {
@@ -369,7 +390,7 @@ function removeTasks(tasks) {
     [task, ...subtasksOf(getState(), task.id)].map((t) => ({ t: 'tasks', id: t.id, patch: { trashed, trash_group: task.id } }))
   );
   smooth(() => commit('tasks deleted', changes));
-  toast(`${tasks.length} tasks deleted.`, { undoable: true });
+  toast(`${tasks.length} ${tasks.length === 1 ? 'task' : 'tasks'} deleted.`, { undoable: true });
 }
 
 
@@ -390,6 +411,7 @@ function Subtask({ sub }) {
   const done = sub.done || closing;
 
   function toggle() {
+    if (closing) return;
     if (sub.done) {
       patch('step reopened', { done: false });
       return;
@@ -497,7 +519,7 @@ function ProjectBody({ s, task }) {
           />
         </form>
 
-        <textarea className="project-note" defaultValue={task.note || ''} placeholder="Notes" onBlur={saveNote} />
+        <textarea aria-label="Project notes" className="project-note" key={task.note} defaultValue={task.note || ''} placeholder="Notes" onBlur={saveNote} />
       </div>
     </motion.div>
   );
@@ -519,7 +541,7 @@ function ProjectBody({ s, task }) {
 //   onMove         function to move the row up/down (Alt+arrows)
 //   sortable       can this row be dragged? (finished tasks can't)
 const TaskRow = memo(
-  function TaskRow({ s, task, today, open, onToggleOpen, onMove, sortable, selected }) {
+  function TaskRow({ s, task, today, comment, open, onToggleOpen, onMove, sortable, selected }) {
     // Drag-and-drop helpers from the dnd-kit library.
     const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
       id: task.id,
@@ -537,10 +559,6 @@ const TaskRow = memo(
     const steps = isProject ? subtasksOf(s, task.id) : [];
     const percent = isProject ? progressOf(s, task) : 0;
 
-    // How many days overdue (0 if it isn't).
-    let late = 0;
-    if (!done && task.due && task.due < today) late = diffDays(today, task.due);
-
     // Save a change to this task.
     function patch(label, changes) {
       commit(label, [{ t: 'tasks', id: task.id, patch: changes }]);
@@ -548,6 +566,7 @@ const TaskRow = memo(
 
     // The check button / Space key.
     function toggle() {
+      if (closing) return;
       if (task.done) {
         reopenTask(task);
         return;
@@ -613,6 +632,13 @@ const TaskRow = memo(
 
     const menu = [
       { label: 'Rename', icon: 'pencil', run: () => edit(true) },
+      {
+        label: 'Duplicate',
+        icon: 'copy',
+        run: () => {
+          if (duplicateTask(task.id)) toast(`Duplicated “${task.title}”`, { undoable: true });
+        },
+      },
       { label: task.due ? 'Change date' : 'Set a date', icon: 'calendar', run: () => setPicking(true) },
       task.due && { label: 'No due date', icon: 'infinity', run: () => patch('made ongoing', { due: null, due_time: null }) },
       { label: isProject ? 'Turn into a task' : 'Turn into a project', icon: isProject ? 'task' : 'folder', run: turnIntoOtherKind },
@@ -647,24 +673,26 @@ const TaskRow = memo(
             </button>
 
             {/* The name. For a project, clicking it unfolds it. */}
-            {isProject && !editing ? (
-              <button tabIndex={-1} className="task-title as-button" onClick={() => onToggleOpen(task.id)} aria-expanded={open}>
-                {task.title}
-              </button>
-            ) : (
-              <Title
-                value={task.title}
-                editing={editing}
-                setEditing={edit}
-                onSave={(title) => {
-                  patch('task renamed', { title });
-                  sass('renamed', [], { chance: 0.3 });
-                }}
-              />
-            )}
+            <div className="task-label">
+              {isProject && !editing ? (
+                <button tabIndex={-1} className="task-title as-button" onClick={() => onToggleOpen(task.id)} aria-expanded={open}>
+                  {task.title}
+                </button>
+              ) : (
+                <Title
+                  value={task.title}
+                  editing={editing}
+                  setEditing={edit}
+                  onSave={(title) => {
+                    patch('task renamed', { title });
+                    sass('renamed', [], { chance: 0.3 });
+                  }}
+                />
+              )}
 
-            {/* The rude comment on overdue tasks */}
-            {late > 0 && <span className="jab">{lateJab(late, task.created || 0)}</span>}
+              {/* The rude comment on overdue tasks */}
+              {!editing && !done && comment && <span className="jab">{comment}</span>}
+            </div>
 
             <span className="row-end">
               {isProject && (
@@ -678,7 +706,11 @@ const TaskRow = memo(
                   <DatePicker
                     value={task.due || null}
                     today={today}
-                    onPick={(date) => patch(date ? 'due date changed' : 'made ongoing', date ? { due: date } : { due: null, due_time: null })}
+                    onPick={(date) => {
+                      if (date === task.due) return;
+                      patch(date ? 'due date changed' : 'made ongoing', date ? { due: date } : { due: null, due_time: null });
+                      if (date === addDays(today, 1)) sass('tomorrow', [], { undoable: true });
+                    }}
                     time={task.due_time || null}
                     onTime={(time) => patch('due time changed', { due_time: time })}
                     onClose={() => setPicking(false)}
@@ -705,7 +737,7 @@ const TaskRow = memo(
           <AnimatePresence initial={false}>{isProject && open && <ProjectBody s={s} task={task} />}</AnimatePresence>
         </>
       ),
-      [task, today, done, late, editing, menuOpen, picking, open, percent, projectTasks] // eslint-disable-line react-hooks/exhaustive-deps
+      [task, today, done, comment, editing, menuOpen, picking, open, percent, projectTasks] // eslint-disable-line react-hooks/exhaustive-deps
     );
 
     return (
@@ -732,6 +764,7 @@ const TaskRow = memo(
   (before, after) =>
     before.task === after.task &&
     before.today === after.today &&
+    before.comment === after.comment &&
     before.open === after.open &&
     before.sortable === after.sortable &&
     before.selected === after.selected &&
@@ -759,6 +792,7 @@ function ReminderRow({ reminder, date, today }) {
   const info = dueInfo(date, today, reminder.time);
   // Tick it (skipped = false) or skip it (skipped = true). Either way it's saved as a "completion".
   function finish(skipped) {
+    if (closing) return;
     setClosing(true);
     sass(skipped ? 'reminderSkipped' : 'reminderDone', [], { chance: 0.5 });
 
@@ -873,7 +907,7 @@ function AddRow({ day, today }) {
         onClick={() => setKind(kind === 'task' ? 'project' : 'task')}
         aria-pressed={kind === 'project'}
         title="Project: a task that holds smaller steps"
-        aria-label="Make it a project"
+        aria-label={kind === 'project' ? 'Make it a task' : 'Make it a project'}
       >
         <Icon name="folder" size={16} />
       </button>
@@ -968,7 +1002,7 @@ function minuteTimestamp() {
 export function createTask({ title, due, dueTime = null, kind = 'task' }) {
   const positions = all(getState(), 'tasks')
     .filter((t) => !t.parent)
-    .map((t) => t.position);
+    .map((t) => t.position ?? 0);
   const top = Math.min(0, ...positions);
 
   commit(kind === 'project' ? 'project added' : 'task added', [
@@ -1017,13 +1051,13 @@ function reorder(list, from, to) {
 
 // You can grab a row ANYWHERE to drag it, except on things you type in or click (a text box, the menu, the insides
 // of a project): there, pressing and moving selects text or does what that thing does instead.
-const NO_DRAG = 'input, textarea, select, .menu, .project-body, [contenteditable]';
+const NO_DRAG = '.selecting, .more, .check, .due, input, textarea, select, .menu, .project-body, [contenteditable]';
 const grabbable = (event) => !event.target.closest(NO_DRAG);
 
 // The mouse: a drag starts after the pointer has moved 4px, so a plain click still clicks.
 class RowPointerSensor extends PointerSensor {
   static activators = [
-    { eventName: 'onPointerDown', handler: ({ nativeEvent: event }) => event.isPrimary && event.button === 0 && grabbable(event) },
+    { eventName: 'onPointerDown', handler: ({ nativeEvent: event }) => event.pointerType !== 'touch' && event.isPrimary && event.button === 0 && grabbable(event) },
   ];
 }
 
@@ -1138,7 +1172,7 @@ export default function Tasks({ today, day: pickedDay, filter: pickedFilter, set
   const { taskGroups, showRepeating } = useAppearance();
 
   // ---- Selecting several tasks ----
-  // Ctrl/Cmd+click a row to select it; click more rows to add them. A bar then offers Done and Delete.
+  // Select works with touch as well as Ctrl/Cmd+click. Each bulk action is one Undo.
   const [selected, setSelected] = useState(() => new Set());
   // Sections folded shut in Groups mode (remembered on this device).
   const [folded, setFolded] = useState(() => {
@@ -1161,10 +1195,18 @@ export default function Tasks({ today, day: pickedDay, filter: pickedFilter, set
       return next;
     });
   }
-  const clearSelection = () => setSelected(new Set());
+  const [selectMode, setSelectMode] = useState(false);
+  const [bulkDate, setBulkDate] = useState(false);
+  const selecting = selectMode || selected.size > 0;
+  function clearSelection() {
+    setSelectMode(false);
+    setSelected(new Set());
+    setBulkDate(false);
+  }
+  useEffect(clearSelection, [filter, day]);
   function onListClickCapture(event) {
     const row = event.target.closest('li.task[data-task]');
-    if (!row || !(selected.size || event.ctrlKey || event.metaKey)) return;
+    if (!row || !(selecting || event.ctrlKey || event.metaKey)) return;
     event.preventDefault();
     event.stopPropagation(); // the click only selects; it does not tick, rename or unfold anything
     const id = row.dataset.task;
@@ -1176,18 +1218,31 @@ export default function Tasks({ today, day: pickedDay, filter: pickedFilter, set
     });
   }
   useEffect(() => {
-    if (!selected.size) return;
+    if (!selecting || bulkDate) return;
     const onKey = (event) => event.key === 'Escape' && clearSelection();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selected.size]);
+  }, [selecting, bulkDate]);
 
   // A task picked in the search (see App.jsx): show it (finished tasks too), scroll to it, focus it and flash it.
   useEffect(() => {
     function reveal(event) {
-      if (getState().tasks[event.detail]?.done) setShowDone(true);
+      const task = getState().tasks[event.detail];
+      if (!task) return;
+      clearSelection();
+      if (task.kind === 'project') setOpenIds(previous => new Set(previous).add(task.id));
+      if (task.done) setShowDone(true);
+      else {
+        const group = groupOf(task.due, today, null);
+        setFolded(previous => {
+          if (!previous.has(group)) return previous;
+          const next = new Set(previous);
+          next.delete(group);
+          return next;
+        });
+      }
       setTimeout(() => {
-        const row = document.querySelector(`[data-task="${event.detail}"]`);
+        const row = document.querySelector(`[data-task="${window.CSS.escape(event.detail)}"]`);
         if (!row) return;
         row.scrollIntoView({ block: 'center' });
         row.focus({ preventScroll: true });
@@ -1197,7 +1252,7 @@ export default function Tasks({ today, day: pickedDay, filter: pickedFilter, set
     }
     window.addEventListener('todolist:reveal-task', reveal);
     return () => window.removeEventListener('todolist:reveal-task', reveal);
-  }, []);
+  }, [today]);
 
   // ---- Work out what to show ----
 
@@ -1209,6 +1264,7 @@ export default function Tasks({ today, day: pickedDay, filter: pickedFilter, set
 
   // Unfinished tasks.
   const open = useMemo(() => openTasks(s, day, today, filter, sort), [s.tasks, day, today, filter, sort]);
+  const comments = useMemo(() => overdueComments(open, today), [open, today]);
 
   function completedWithinFilter(task) {
     if (!task.done_at || filter === 'all' || filter === 'undated') return false;
@@ -1322,7 +1378,7 @@ export default function Tasks({ today, day: pickedDay, filter: pickedFilter, set
     tasks.forEach((t) => {
       flush(t.due);
       rows.push(
-        <TaskRow key={t.id} s={s} task={t} today={today} sortable={sort === 'custom'} open={openIds.has(t.id)} onToggleOpen={toggleOpen} onMove={moveRow} selected={selected.has(t.id)} />
+        <TaskRow key={t.id} s={s} task={t} today={today} comment={comments.get(t.id)} sortable={sort === 'custom'} open={openIds.has(t.id)} onToggleOpen={toggleOpen} onMove={moveRow} selected={selected.has(t.id)} />
       );
     });
     flush(null);
@@ -1351,8 +1407,10 @@ export default function Tasks({ today, day: pickedDay, filter: pickedFilter, set
       <header className="col-head">
         <h1>Tasks</h1>
         <div className="task-controls">
+          {top.length > 0 && <button type="button" className="btn-ghost select-toggle" aria-pressed={selecting}
+            onClick={() => selecting ? clearSelection() : setSelectMode(true)}>{selecting ? 'Cancel' : 'Select'}</button>}
           <button
-            className={'day-toggle' + (sort !== 'due' ? ' on' : '')}
+            className={'btn-ghost day-toggle' + (sort !== 'due' ? ' on' : '')}
             aria-label={`Task sort: ${SORT_LABELS[sort]}. Click to change.`}
             title={`${SORT_LABELS[sort]} · Click to change sort`}
             onClick={() => {
@@ -1360,11 +1418,11 @@ export default function Tasks({ today, day: pickedDay, filter: pickedFilter, set
               setSort(SORT_ORDER[next % SORT_ORDER.length]);
             }}
           >
+            <Icon name="sort" size={14} />
             {SORT_LABELS[sort]}
           </button>
-          {!(taskGroups && filter === 'all') && <span className="task-controls-separator" aria-hidden="true">•</span>}
           {!(taskGroups && filter === 'all') && <button
-            className={'day-toggle' + (filter !== 'all' ? ' on' : '')}
+            className={'btn-ghost day-toggle' + (filter !== 'all' ? ' on' : '')}
             aria-pressed={filter !== 'all'}
             aria-label={`Task filter: ${filter === 'date' && day ? `${shortDate(day)} Only` : FILTER_LABELS[filter]}. Click to change.`}
             title={`${filter === 'date' && day ? `${shortDate(day)} Only` : FILTER_LABELS[filter]} · Click to change filter`}
@@ -1377,6 +1435,7 @@ export default function Tasks({ today, day: pickedDay, filter: pickedFilter, set
               setFilter(FILTER_ORDER[next % FILTER_ORDER.length]);
             }}
           >
+            <Icon name="filter" size={14} />
             {filter === 'date' && day ? `${shortDate(day)} Only` : FILTER_LABELS[filter]}
           </button>}
         </div>
@@ -1388,7 +1447,7 @@ export default function Tasks({ today, day: pickedDay, filter: pickedFilter, set
 
       <AddRow day={day} today={today} />
 
-      <ul className="task-list" onClickCapture={onListClickCapture}>
+      <ul className={'task-list' + (selecting ? ' selecting' : '')} onClickCapture={onListClickCapture}>
         {grouped ? (
           <SortableContext items={open.map((t) => t.id)} strategy={verticalListSortingStrategy}>
             {groupRows.map((row, i) => (
@@ -1402,7 +1461,7 @@ export default function Tasks({ today, day: pickedDay, filter: pickedFilter, set
                   </li>
                 )}
                 {folded.has(row.group) ? null : row.task ? (
-                  <TaskRow s={s} task={row.task} today={today} sortable={sort === 'custom'} open={openIds.has(row.task.id)} onToggleOpen={toggleOpen} onMove={moveRow} selected={selected.has(row.task.id)} />
+                  <TaskRow s={s} task={row.task} today={today} comment={comments.get(row.task.id)} sortable={sort === 'custom'} open={openIds.has(row.task.id)} onToggleOpen={toggleOpen} onMove={moveRow} selected={selected.has(row.task.id)} />
                 ) : (
                   reminderRow(row.reminder)
                 )}
@@ -1439,7 +1498,7 @@ export default function Tasks({ today, day: pickedDay, filter: pickedFilter, set
                 <Icon name="task" size={14} /> {done.length}
               </span>
             ) : (
-              <button className="mono done-count" onClick={() => setShowDone(!showDone)} aria-label={showDone ? 'Hide finished' : 'Show finished'} title={showDone ? 'Hide finished' : 'Show finished'}>
+              <button className="mono done-count" aria-expanded={showDone} onClick={() => setShowDone(!showDone)} aria-label={showDone ? 'Hide finished' : 'Show finished'} title={showDone ? 'Hide finished' : 'Show finished'}>
                 <Icon name={showDone ? 'eyeOff' : 'eye'} size={14} /> {done.length}
               </button>
             )}
@@ -1461,11 +1520,23 @@ export default function Tasks({ today, day: pickedDay, filter: pickedFilter, set
           ))}
       </ul>
 
-      {selected.size > 0 && (
+      {bulkDate && (
+        <DatePicker today={today} title={`Reschedule ${selected.size}`} onClose={() => setBulkDate(false)}
+          onPick={(due) => {
+            const count = rescheduleTasks(selected, due);
+            clearSelection();
+            const line = due === addDays(today, 1) ? quip('tomorrow') : '';
+            if (count) toast(`${count} ${count === 1 ? 'task' : 'tasks'} · ${line || (due ? shortDate(due) : 'No date')}`, { undoable: true });
+          }} />
+      )}
+      {selecting && (
         <div className="bulk-bar" role="toolbar" aria-label="Selected tasks">
-          <span className="mono">{selected.size} selected</span>
+          <button className="bulk-cancel" aria-label="Cancel selection" onClick={clearSelection}><Icon name="x" size={16} /></button>
+          <span className="mono bulk-count" aria-live="polite">{selected.size} <span>selected</span></span>
+          <button className="btn-ghost" disabled={!selected.size} onClick={() => setBulkDate(true)}>Reschedule</button>
           <button
             className="btn-ghost"
+            disabled={!selected.size}
             onClick={() => {
               finishTasks(top.filter((t) => selected.has(t.id)));
               clearSelection();
@@ -1475,6 +1546,7 @@ export default function Tasks({ today, day: pickedDay, filter: pickedFilter, set
           </button>
           <button
             className="btn-ghost danger"
+            disabled={!selected.size}
             onClick={() => {
               removeTasks(top.filter((t) => selected.has(t.id)));
               clearSelection();

@@ -2,10 +2,10 @@
 //   1. The flame icon next to a daily's streak.
 //   2. "Toasts": the little messages that slide in at the bottom of the screen.
 
-import { useSyncExternalStore } from 'react';
+import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import Icon from './Icons.jsx';
-import { getState, undo } from '../store.js';
+import { getState, latestAction, subscribe, undo } from '../store.js';
 import { quip } from '../lib.js';
 
 
@@ -75,13 +75,12 @@ export function toast(text, { undoable = false } = {}) {
   if (!text) return; // Strict focus has no message for a joke
   const id = Math.random();
 
-  // Keep at most 2 messages: the newest one plus the one before it.
-  const dropped = toasts.slice(0, -1);
+  const dropped = toasts;
   dropped.forEach((t) => {
     clearTimeout(timers.get(t.id)?.timer);
     timers.delete(t.id);
   });
-  toasts = [...toasts.slice(-1), { id, text, undoable }];
+  toasts = [{ id, text, action: undoable && latestAction() }];
   tellEveryone();
   startCountdown(id, SHOW_FOR_MS);
 }
@@ -116,16 +115,25 @@ export function Toasts({ children }) {
     () => toasts
   );
 
+  const current = useSyncExternalStore(subscribe, latestAction);
+  const stack = useRef(null);
+  useLayoutEffect(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      document.documentElement.style.setProperty('--toast-height', entry.contentRect.height + 'px');
+    });
+    observer.observe(stack.current);
+    return () => observer.disconnect();
+  }, []);
   // Clicking Undo on a message: remove the message, then undo.
-  function clickUndo(id) {
-    removeToast(id);
-    doUndo();
+  function clickUndo(t) {
+    removeToast(t.id);
+    if (t.action === latestAction()) doUndo();
   }
 
   // The mouse over a message pauses its countdown; leaving starts it again with the time that was left.
   function pause(id) {
     const timing = timers.get(id);
-    if (!timing) return;
+    if (!timing?.timer) return;
     clearTimeout(timing.timer);
     timers.set(id, { ...timing, timer: null, left: Math.max(1500, timing.left - (Date.now() - timing.started)) });
   }
@@ -135,16 +143,16 @@ export function Toasts({ children }) {
   }
 
   return (
-    <div className="toasts">
+    <div className="toasts" ref={stack}>
       {children}
       <div className="toast-list" role="status">
-      <AnimatePresence>
+      <AnimatePresence mode="wait">
         {list.map((t) => (
           <motion.div
             key={t.id}
             className="toast"
-            onMouseEnter={() => pause(t.id)}
-            onMouseLeave={() => resume(t.id)}
+            onPointerEnter={event => event.pointerType === 'mouse' && pause(t.id)}
+            onPointerLeave={() => resume(t.id)}
             onFocus={() => pause(t.id)}
             onBlur={() => resume(t.id)}
             layout
@@ -154,11 +162,14 @@ export function Toasts({ children }) {
             transition={{ type: 'spring', stiffness: 420, damping: 32 }}
           >
             <span>{t.text}</span>
-            {t.undoable && (
-              <button className="toast-undo" onClick={() => clickUndo(t.id)} aria-label="Undo" title="Undo">
+            {t.action && t.action === current && (
+              <button className="toast-undo" onClick={() => clickUndo(t)} aria-label="Undo" title="Undo">
                 <Icon name="undo" size={16} />
               </button>
             )}
+            <button className="toast-dismiss" onClick={() => removeToast(t.id)} aria-label="Dismiss message">
+              <Icon name="x" size={16} />
+            </button>
           </motion.div>
         ))}
       </AnimatePresence>

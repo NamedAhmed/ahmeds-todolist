@@ -10,7 +10,7 @@
 // It slides up from the bottom without covering the page (Sheet.jsx), so changes show up live.
 
 import { useRef, useState } from 'react';
-import { allIncludingTrashed, commit, deletePermanently, exportJson, importJson, TRASH_RETENTION_MS, useStore } from '../store.js';
+import { pendingConflicts, allIncludingTrashed, commit, deletePermanently, exportJson, importJson, TRASH_RETENTION_MS, useStore } from '../store.js';
 import { PREVIOUS_BACKUP, sendCode, signOut, supabase, syncNow, useSync, verifyCode } from '../sync.js';
 import { quip } from '../lib.js';
 import Icon from './Icons.jsx';
@@ -40,6 +40,7 @@ function signInProblem(error) {
 }
 
 function Account() {
+  const pending = pendingConflicts(useStore()).length;
   const sync = useSync(); // { user, sync: 'signed-out' | 'syncing' | 'synced' | 'error' | 'off', error }
 
   const [email, setEmail] = useState('');
@@ -58,6 +59,7 @@ function Account() {
     let statusText;
     if (sync.sync === 'syncing') statusText = 'Syncing…';
     else if (sync.sync === 'error') statusText = `Sync failed: ${sync.error}`;
+    else if (pending) statusText = 'Some changes need review.';
     else statusText = 'Everything is synced.';
 
     return (
@@ -122,6 +124,7 @@ function Account() {
 
   return (
     <form className="stack" onSubmit={submit}>
+      {sync.error && <p role="alert">{sync.error}</p>}
       <p className="hint">
         {sent
           ? 'Check your email. Click the link in it, or type the code here.'
@@ -497,12 +500,13 @@ export function SettingsPage({ tab, setTab }) {
             key={id}
             type="button"
             role="tab"
+            aria-label={label}
             aria-selected={tab === id}
             className={'tab' + (tab === id ? ' active' : '')}
             onClick={() => setTab(id)}
           >
             <Icon name={icon} size={16} />
-            <span>{label}</span>
+            <span>{id === 'deleted' ? 'Deleted' : label}</span>
           </button>
         ))}
       </div>

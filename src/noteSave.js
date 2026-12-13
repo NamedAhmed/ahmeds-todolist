@@ -7,7 +7,7 @@
 //   - an editor that opens reads what is waiting first (pendingText), so it never shows an older copy
 // What is written is built by noteSavePatch (notes.js), which only adds to a note and never removes anything.
 
-import { commit, getState } from './store.js';
+import { commit, flushStore, getState } from './store.js';
 import { noteSavePatch } from './notes.js';
 
 const waiting = new Map(); // note id -> { title?, md? }
@@ -43,7 +43,14 @@ export function flushNoteSaves() {
   return changes.length > 0;
 }
 
+// Do both steps synchronously. The page can freeze before either debounce runs,
+// and the store's own visibility handler may have already saved an older snapshot.
+export function saveBeforeLeaving() {
+  flushNoteSaves();
+  flushStore();
+}
+
 if (typeof window !== 'undefined') {
-  window.addEventListener('pagehide', flushNoteSaves);
-  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && flushNoteSaves());
+  window.addEventListener('pagehide', saveBeforeLeaving);
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && saveBeforeLeaving());
 }

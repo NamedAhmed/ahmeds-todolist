@@ -12,7 +12,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
 import { all, commit, uid, useStore } from '../store.js';
-import { DAILY_COLORS, DOW, MON, addDays, empties, pendingOccurrence, quip, ruleText } from '../lib.js';
+import { DAILY_COLORS, DOW, MON, addDays, empties, formatTime, occursOn, pendingOccurrence, quip, ruleText, shortDate, toDate } from '../lib.js';
 import { sass, toast } from './Fire.jsx';
 import Icon from './Icons.jsx';
 
@@ -43,11 +43,14 @@ export function Modal({ title, onClose, wide, children }) {
     const me = {};
     openWindows.push(me);
     document.querySelector('.app')?.setAttribute('inert', '');
+    document.querySelector('.tabbar')?.setAttribute('inert', '');
 
     // Focus the first text box if there is one, otherwise the window itself. (Not a time or date box: on a phone
     // focusing one opens the phone's own picker.)
     const firstInput = box.current.querySelector('input:not([type=time]):not([type=date]):not([type=checkbox]), select, textarea');
-    (firstInput ?? box.current).focus();
+    const target = window.matchMedia('(max-width: 900px)').matches || title === 'Reminders'
+      ? box.current : firstInput ?? box.current;
+    target.focus({ preventScroll: true });
 
     function onKey(event) {
       if (event.key === 'Escape') {
@@ -56,10 +59,10 @@ export function Modal({ title, onClose, wide, children }) {
         close.current();
         return;
       }
-      if (event.key !== 'Tab') return;
+      if (event.key !== 'Tab' || openWindows.at(-1) !== me) return;
 
       // Make Tab loop: from the last item back to the first, and Shift+Tab the other way.
-      const items = [...box.current.querySelectorAll(FOCUSABLE)];
+      const items = [...box.current.querySelectorAll(FOCUSABLE)].filter(el => el.getClientRects().length);
       const first = items[0];
       const last = items[items.length - 1];
 
@@ -78,8 +81,11 @@ export function Modal({ title, onClose, wide, children }) {
     return () => {
       window.removeEventListener('keydown', onKey);
       openWindows.splice(openWindows.indexOf(me), 1);
-      if (!openWindows.length) document.querySelector('.app')?.removeAttribute('inert');
-      if (opener?.isConnected) opener.focus();
+      if (!openWindows.length) {
+        document.querySelector('.app')?.removeAttribute('inert');
+        document.querySelector('.tabbar')?.removeAttribute('inert');
+      }
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
     };
   }, []);
 
@@ -137,61 +143,104 @@ export function RemindersModal({ today, onClose }) {
     (a.time || '99:99').localeCompare(b.time || '99:99') ||
     a.title.localeCompare(b.title));
 
-  // What is currently typed/selected in the "add reminder" form.
-  const [title, setTitle] = useState('');
-  const [type, setType] = useState('once');                // 'once' | 'weekly' | 'biweekly' | 'monthly' | 'yearly'
-  const [date, setDate] = useState(today);                 // once: which day
-  const [time, setTime] = useState('');                    // the time of day to be notified at ('' = no time)
-  const [days, setDays] = useState([new Date().getDay()]); // weekly: which weekdays (0 = Sunday)
-  const [biweeklyWeek, setBiweeklyWeek] = useState(0); // biweekly: 0 = soonest selected day, 1 = one week later
-  const [day, setDay] = useState(1);                       // monthly / yearly: day of the month
-  const [month, setMonth] = useState(new Date().getMonth()); // yearly: which month (0 = January)
-  const [renamingId, setRenamingId] = useState(null);
-
-  function beginRename(reminder) {
-    setRenamingId(reminder.id);
-  }
-
-  function finishRename(event, reminder) {
-    const title = event.target.value.trim();
-    if (title && title !== reminder.title) {
-      commit('reminder renamed', [{ t: 'reminders', id: reminder.id, patch: { title } }]);
-    }
-    setRenamingId(null);
-  }
-
-  // Runs when you press "Add reminder".
-  function addReminder(event) {
-    event.preventDefault();
-    if (!title.trim()) return;
-    if ((type === 'weekly' || type === 'biweekly') && days.length === 0) return; // repeating weeks need a weekday
-    if (type === 'once' && !date) return;
-
-    // Build the "rule" that says when it happens (see occursOn in lib.js).
-    let rule;
-    if (type === 'once') rule = { type, date };
-    else if (type === 'weekly') rule = { type, days: [...days].sort((a, b) => a - b) };
-    else if (type === 'biweekly') {
-      const weekday = new Date(`${today}T00:00`).getDay();
-      const firstDayOffset = Math.min(...days.map((selected) => (selected - weekday + 7) % 7));
-      rule = { type, days: [...days].sort((a, b) => a - b), start: addDays(today, firstDayOffset + biweeklyWeek * 7) };
-    } else if (type === 'monthly') rule = { type, day };
-    else rule = { type, month, day };
-
-    commit('reminder added', [
-      { t: 'reminders', id: uid(), patch: { title: title.trim(), rule, time: time || null, created: today } },
-    ]);
-    setTitle('');
-    sass('reminderAdded', [], { chance: 0.6 });
-  }
+  const [editing, setEditing] = useState(null);
 
   function deleteReminder(reminder) {
     commit('reminder deleted', [{ t: 'reminders', id: reminder.id, patch: { trashed: Date.now() } }]);
     toast(quip('reminderDeleted', reminder.title), { undoable: true });
   }
 
-  function setReminderTime(reminder, value) {
-    commit('reminder time changed', [{ t: 'reminders', id: reminder.id, patch: { time: value || null } }]);
+  return (
+    <Modal title={editing ? 'Edit reminder' : 'Reminders'} onClose={editing ? () => setEditing(null) : onClose}>
+      {!editing && (
+        <>
+          <ul className="plain-list reminders-list">
+            {reminders.map(reminder => (
+              <li key={reminder.id}>
+                <button className="reminder-edit" aria-label={`Edit ${reminder.title}`} onClick={() => setEditing(reminder)}>
+                  <span className="grow">{reminder.title}
+                    <small>{ruleText(reminder.rule)}{reminder.time && ' · ' + formatTime(reminder.time)}</small>
+                  </span>
+                  <Icon name="pencil" size={16} />
+                </button>
+                <button className="btn-ghost danger" aria-label={`Delete ${reminder.title}`} onClick={() => deleteReminder(reminder)}>
+                  <Icon name="trash" size={16} />
+                </button>
+              </li>
+            ))}
+          </ul>
+          {!reminders.length && <p className="empty small">{empties.reminders}</p>}
+        </>
+      )}
+      <div hidden={!!editing}>
+        <ReminderForm today={today} />
+      </div>
+      {editing && <ReminderForm today={today} editing={editing} onCancel={() => setEditing(null)} />}
+    </Modal>
+  );
+}
+
+function ReminderForm({ today, editing, onCancel }) {
+  const state = useStore();
+  const original = editing?.rule;
+  const [title, setTitle] = useState(editing?.title ?? '');
+  const [type, setType] = useState(original?.type ?? 'once');
+  const [date, setDate] = useState(original?.date ?? today);
+  const [time, setTime] = useState(editing?.time ?? '');
+  const [days, setDays] = useState(original?.days ?? [toDate(today).getDay()]);
+  const [biweeklyWeek, setBiweeklyWeek] = useState(original?.start ? null : 0);
+  const [day, setDay] = useState(original?.day ?? 1);
+  const [month, setMonth] = useState(original?.month ?? toDate(today).getMonth());
+  const [error, setError] = useState('');
+  const form = useRef(null);
+  useEffect(() => {
+    if (!editing) return;
+    const modal = form.current.closest('.modal');
+    modal.scrollTop = 0;
+    modal.focus({ preventScroll: true });
+  }, [editing]);
+
+  const weekly = type === 'weekly' || type === 'biweekly';
+  const weekdays = [...days].sort((a, b) => a - b);
+  const offset = Math.min(...days.map(d => (d - toDate(today).getDay() + 7) % 7));
+  const rule = type === 'once' ? { type, date }
+    : weekly ? { type, days: weekdays }
+    : type === 'monthly' ? { type, day: Number(day) }
+    : { type, month, day: Number(day) };
+  if (type === 'biweekly' && days.length) {
+    rule.start = biweeklyWeek === null ? original.start : addDays(today, offset + biweeklyWeek * 7);
+  }
+  const valid = title.trim() && (!weekly || days.length) && (type !== 'once' || date) &&
+    (!['monthly', 'yearly'].includes(type) || day);
+  const next = [];
+  if (type === 'biweekly' && days.length) {
+    for (let i = 0; i < 42 && next.length < 3; i++) {
+      const candidate = addDays(today, i);
+      if (occursOn(rule, candidate)) next.push(shortDate(candidate));
+    }
+  }
+
+  function save(event) {
+    event.preventDefault();
+    if (!valid) return;
+    const patch = { title: title.trim(), rule, time: time || null };
+    if (editing) {
+      const current = state.reminders[editing.id];
+      if (!current || current.trashed || current._deleted || current.title !== editing.title ||
+          current.time !== editing.time || JSON.stringify(current.rule) !== JSON.stringify(original)) {
+        setError('This reminder changed elsewhere. Cancel and reopen it to see the latest version.');
+        return;
+      }
+      // A new schedule starts today. Keep the original creation date and all past checks.
+      if (Object.keys(rule).some(key => String(rule[key]) !== String(original[key]))) patch.scheduleFrom = today;
+      commit('reminder updated', [{ t: 'reminders', id: editing.id, patch }]);
+      onCancel();
+      toast('Reminder updated', { undoable: true });
+    } else {
+      commit('reminder added', [{ t: 'reminders', id: uid(), patch: { ...patch, created: today } }]);
+      setTitle('');
+      sass('reminderAdded', [], { chance: 0.6 });
+    }
   }
 
   // Click a weekday button: add it to the list, or remove it if it was already chosen.
@@ -200,77 +249,8 @@ export function RemindersModal({ today, onClose }) {
     else setDays([...days, index]);
   }
 
-  // Keep the day number between 1 and 31.
-  function changeDay(event) {
-    const typed = +event.target.value || 1; // "+" turns the text into a number
-    setDay(Math.min(31, Math.max(1, typed)));
-  }
-
   return (
-    <Modal title="Reminders" onClose={onClose}>
-      <p className="hint">
-        A reminder shows up in the list on its day, and notifies you at its time if you gave it one (turn notifications on in Settings). A single one happens once; a repeating one comes back after you tick it. Forever. Like laundry.
-      </p>
-
-      {/* The existing reminders */}
-      <ul className="plain-list">
-        {reminders.map((reminder) => (
-          <li key={reminder.id}>
-            <span className="repeat" title={reminder.rule.type === 'once' ? 'Happens once' : 'Repeats'}>
-              {reminder.rule.type === 'once' ? '•' : '↻'}
-            </span>
-            {renamingId === reminder.id ? (
-              <input
-                autoFocus
-                className="field reminder-rename-input"
-                defaultValue={reminder.title}
-                onBlur={(event) => finishRename(event, reminder)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') event.target.blur();
-                  if (event.key === 'Escape') {
-                    event.target.value = reminder.title;
-                    event.target.blur();
-                  }
-                }}
-                aria-label={`Name for ${reminder.title}`}
-              />
-            ) : (
-              <>
-                <span className="grow">{reminder.title}</span>
-                <button
-                  type="button"
-                  className="reminder-rename"
-                  aria-label={`Rename ${reminder.title}`}
-                  title={`Rename ${reminder.title}`}
-                  onClick={() => beginRename(reminder)}
-                >
-                  <Icon name="pencil" size={14} />
-                </button>
-              </>
-            )}
-            <span className="mono">{ruleText(reminder.rule)}</span>
-            <input
-              className="reminder-time"
-              type="time"
-              value={reminder.time || ''}
-              onChange={(event) => setReminderTime(reminder, event.target.value)}
-              aria-label={`Time for ${reminder.title}`}
-              title="Time of day to be notified"
-            />
-            <button
-              className="del show"
-              aria-label={`Delete ${reminder.title}`}
-              onClick={() => deleteReminder(reminder)}
-            >
-              ×
-            </button>
-          </li>
-        ))}
-      </ul>
-      {reminders.length === 0 && <p className="empty small">{empties.reminders}</p>}
-
-      {/* The form to add a new one */}
-      <form className="stack" onSubmit={addReminder}>
+    <form ref={form} className="stack reminder-form" onSubmit={save}>
         <input
           className="field"
           value={title}
@@ -286,6 +266,7 @@ export function RemindersModal({ today, onClose }) {
               type="button"
               key={kind}
               className={'chip' + (type === kind ? ' solid' : '')}
+              aria-pressed={type === kind}
               onClick={() => setType(kind)}
             >
               {label}
@@ -297,19 +278,20 @@ export function RemindersModal({ today, onClose }) {
         {type === 'once' && (
           <div className="seg-row">
             <label className="target">
-              on <input type="date" min={today} value={date} onChange={(event) => setDate(event.target.value)} />
+              On <input aria-label="Reminder date" type="date" min={date === original?.date && date < today ? date : today} value={date} onChange={(event) => setDate(event.target.value)} />
             </label>
           </div>
         )}
 
         {/* Weekly and biweekly: pick weekdays */}
         {(type === 'weekly' || type === 'biweekly') && (
-          <div className="seg-row">
+          <div className="seg-row reminder-days" role="group" aria-label="Weekdays">
             {DOW.map((name, index) => (
               <button
                 type="button"
                 key={name}
                 className={'chip' + (days.includes(index) ? ' solid' : '')}
+                aria-pressed={days.includes(index)}
                 onClick={() => toggleWeekday(index)}
               >
                 {name}
@@ -321,7 +303,7 @@ export function RemindersModal({ today, onClose }) {
         {type === 'biweekly' && (
           <div className="seg-row" role="group" aria-label="First biweekly week">
             <span className="target">First run</span>
-            {[['Soonest', 0], ['One week later', 1]].map(([label, week]) => (
+            {[...(original?.start ? [['Keep cycle', null]] : []), ['Soonest', 0], ['One week later', 1]].map(([label, week]) => (
               <button
                 type="button"
                 key={label}
@@ -334,6 +316,9 @@ export function RemindersModal({ today, onClose }) {
             ))}
           </div>
         )}
+
+        {weekly && !days.length && <p className="hint">Choose at least one weekday.</p>}
+        {next.length > 0 && <p className="hint">Scheduled · {next.join(' · ')}</p>}
 
         {/* Monthly / yearly: pick a day (and a month for yearly) */}
         {(type === 'monthly' || type === 'yearly') && (
@@ -353,7 +338,7 @@ export function RemindersModal({ today, onClose }) {
               </select>
             )}
             <label className="target">
-              day <input type="number" min="1" max="31" value={day} onChange={changeDay} />
+              Day <input aria-label="Day of month" type="number" min="1" max="31" value={day} onChange={event => setDay(event.target.value)} />
             </label>
           </div>
         )}
@@ -361,7 +346,7 @@ export function RemindersModal({ today, onClose }) {
         {/* The time of day to be notified at (optional) */}
         <div className="seg-row">
           <label className="target">
-            notify me at <input type="time" value={time} onChange={(event) => setTime(event.target.value)} />
+            Notify at <input aria-label="Reminder time" type="time" value={time} onChange={(event) => setTime(event.target.value)} />
           </label>
           {time && (
             <button type="button" className="btn-ghost" onClick={() => setTime('')}>
@@ -370,13 +355,15 @@ export function RemindersModal({ today, onClose }) {
           )}
         </div>
 
+        <p className="hint">Notifications use your device settings. Without a time, the day-only setting applies.</p>
         <div className="seg-row">
-          <button className="btn-add" type="submit">
-            Add reminder
+          {error && <p role="alert">{error}</p>}
+          {editing && <button type="button" className="btn-ghost" onClick={onCancel}>Cancel</button>}
+          <button className="btn-add" disabled={!valid} type="submit">
+            {editing ? 'Save changes' : 'Add reminder'}
           </button>
         </div>
-      </form>
-    </Modal>
+    </form>
   );
 }
 

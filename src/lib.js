@@ -269,6 +269,7 @@ export function occursOn(rule, date) {
 }
 
 function reminderCreatedDate(reminder) {
+  if (reminder.scheduleFrom) return reminder.scheduleFrom;
   const created = reminder.created;
   if (typeof created === 'number' && Number.isFinite(created)) return ymd(new Date(created));
   if (typeof created !== 'string' || !created.trim()) return null;
@@ -329,6 +330,7 @@ export function reminderBlockedUntil(state, reminder) {
   for (const completion of all(state, 'completions')) {
     if (completion.kind !== 'reminder' || completion.ref !== reminder.id || !completion.date) continue;
 
+    if (reminder.scheduleFrom && completion.date < reminder.scheduleFrom) continue;
     const completedOn = completion.completed_at
       ? ymd(new Date(completion.completed_at))
       : completion.date;
@@ -486,6 +488,20 @@ export function lateJab(daysLate, seed) {
   return pick(["yesterday called", "day one of avoiding it", "so close. not really actually", "one day late. rookie numbers", "I think I love too easily, Woah you actually did it? Ignore that"], seed);
 }
 
+// Only the first task gets a given aside, even if several tasks share a creation timestamp.
+export function overdueComments(tasks, today) {
+  const seen = new Set();
+  const comments = new Map();
+  for (const task of tasks) {
+    if (task.done || !task.due || task.due >= today) continue;
+    const comment = lateJab(diffDays(today, task.due), task.created || 0);
+    if (!comment || seen.has(comment)) continue;
+    seen.add(comment);
+    comments.set(task.id, comment);
+  }
+  return comments;
+}
+
 /** Dailies whose streak ended yesterday: done the day before, skipped yesterday, not rescued today. */
 export function brokenStreaks(s, today) {
   const yesterday = addDays(today, -1);
@@ -518,6 +534,7 @@ export const quips = {
   reopened: ["Reopened. It wasn't done, was it?", "You ticked it too early. I knew something was off", "Back on the list. It missed you. Nobody else did, esp not her, that ones for Ahmed only specifically.", "Un-done. A rare sight: honesty.", "I lost everything on black"],
   dailyUnticked: ["Unticked. Lying to an app: a new low.", "Taking it back. At least you're honest with yourself. Sometimes.", "Unticked, you sure are a sad little man.", "Unticked, your parents proud?", "Really?? Lying to me?"],
   reminderSkipped: ["Skipped. Consequences are a future problem."],
+  tomorrow: ["Tomorrow has been informed. Tomorrow already knew."],
   later: ["Pushed back again. Great plan.", "Later. Always later. ", "Moved to later. Bold strategy, let's see if it pays off.", "Rescheduled. The task is getting fed up with this too.", "You really thought?? lol", "nah the lock in is coming fr"],
   earlier: ["Earlier? Who are you and what did you do with him?", "Pulled forward. Suspicious ambition.", "Sooner. Are you well?"],
   movedToDay: [(d) => `Moved to ${d}. Out of sight, still your problem.`, (d) => `Dumped on ${d}. Same task, same dread, new date.`, (d) => `${d}. Another day to not do it.`, (d) => `${d} it is. Sure. That'll work. Ha.`],

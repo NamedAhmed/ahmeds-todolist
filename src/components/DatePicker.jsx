@@ -26,7 +26,7 @@ function monthCells(year, month) {
   return cells;
 }
 
-export default function DatePicker({ value, today, onPick, onClose, time = null, onTime }) {
+export default function DatePicker({ title = 'Due date', value, today, onPick, onClose, time = null, onTime }) {
   const start = toDate(value || today);
   const [year, setYear] = useState(start.getFullYear());
   const [month, setMonth] = useState(start.getMonth());
@@ -62,7 +62,7 @@ export default function DatePicker({ value, today, onPick, onClose, time = null,
 
   return createPortal(
     <div className="dp-root" onKeyDown={stop} onClick={stop} onPointerDown={stop} onMouseDown={stop} onTouchStart={stop}>
-    <Modal title="Due date" onClose={onClose}>
+    <Modal title={title} onClose={onClose}>
       <div className="dp-quick">
         {quick.map(([label, date]) => (
           <button key={label} type="button" className={'chip' + (value === date ? ' solid' : '')} onClick={() => pick(date)}>

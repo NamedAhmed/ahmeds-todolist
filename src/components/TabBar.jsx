@@ -42,18 +42,19 @@ export default function TabBar({ tabs, tab, setTab, settingsOpen, openSettings }
 
   useLayoutEffect(settle, [settle, tab, settingsOpen]);
 
-  // Typing: the keyboard needs the room, so the bar slides away until the field loses focus.
+  // Typing: the keyboard needs the room, so hide the bar only while the keyboard is actually visible.
   const [typing, setTyping] = useState(false);
   useEffect(() => {
-    const isField = (element) => element?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(element?.tagName ?? '');
-    const update = () => setTyping(isField(document.activeElement) && !document.activeElement.closest('.sheet'));
-    const later = () => setTimeout(update, 0); // after the focus has moved on
-    document.addEventListener('focusin', update);
-    document.addEventListener('focusout', later);
-    return () => {
-      document.removeEventListener('focusin', update);
-      document.removeEventListener('focusout', later);
-    };
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    function update() {
+      const keyboard = viewport.scale === 1 && innerHeight - viewport.height > 100;
+      setTyping(keyboard);
+      document.documentElement.style.setProperty('--keyboard-space', keyboard ? (innerHeight - viewport.height) + 'px' : '0px');
+    }
+    update();
+    viewport.addEventListener('resize', update);
+    return () => viewport.removeEventListener('resize', update);
   }, []);
   useEffect(() => {
     window.addEventListener('resize', settle);
@@ -76,6 +77,7 @@ export default function TabBar({ tabs, tab, setTab, settingsOpen, openSettings }
     const state = drag.current;
     if (!state.active) return;
     if (!state.moved && Math.abs(event.clientX - state.startX) < 6) return;
+    if (!state.moved) nav.current.setPointerCapture(event.pointerId);
     state.moved = true;
     // The lens follows the finger, staying inside the bar.
     const first = nav.current.querySelector('button');
@@ -84,7 +86,8 @@ export default function TabBar({ tabs, tab, setTab, settingsOpen, openSettings }
     const max = last.offsetLeft;
     x.set(Math.min(max, Math.max(min, event.clientX - state.bar.left - lens.width / 2)));
     const id = buttonAt(event)?.dataset.tab;
-    if (id && id !== tab) setTab(id);
+    if (id === 'settings' && !settingsOpen) openSettings();
+    else if (id && id !== tab) setTab(id);
   }
 
   function onPointerEnd() {
@@ -119,12 +122,14 @@ export default function TabBar({ tabs, tab, setTab, settingsOpen, openSettings }
     >
       <motion.i className="tabbar-lens" aria-hidden="true" style={{ x, width: lens.width }} animate={{ scale: pressed ? 1.14 : 1 }} transition={SPRING} />
       {tabs.map(([id, label, icon]) => (
-        <button key={id} data-tab={id} className={tab === id && !settingsOpen ? 'active' : ''} onClick={() => choose(id)} aria-label={label} title={label}>
+        <button key={id} data-tab={id} aria-current={tab === id && !settingsOpen ? 'page' : undefined} className={tab === id && !settingsOpen ? 'active' : ''} onClick={() => choose(id)} aria-label={label} title={label}>
           <Icon name={icon} size={22} />
           <span className="tab-label">{label}</span>
         </button>
       ))}
       <button
+        data-tab="settings"
+        aria-current={settingsOpen ? 'page' : undefined}
         className={'settings-tab' + (settingsOpen ? ' active' : '')}
         onClick={() => !drag.current.moved && openSettings()}
         aria-label="Settings"

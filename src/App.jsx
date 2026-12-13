@@ -16,6 +16,7 @@ import Calendar from './components/Calendar.jsx';
 import Tasks, { TaskDnd } from './components/Tasks.jsx';
 import { Notes } from './components/Side.jsx';
 import { DailyEditModal, KeysModal, RemindersModal } from './components/Modals.jsx';
+import SyncReview from './components/SyncReview.jsx';
 import Search from './components/Search.jsx';
 // These windows are loaded the first time they open, so the first screen downloads less.
 const SettingsSheet = lazy(() => import('./components/Settings.jsx').then((m) => ({ default: m.SettingsSheet })));
@@ -26,7 +27,6 @@ import Icon from './components/Icons.jsx';
 import TabBar from './components/TabBar.jsx';
 const Onboarding = lazy(() => import('./components/Onboarding.jsx'));
 import { Resizer, useColumns } from './components/Columns.jsx';
-import { useSync } from './sync.js';
 import { useAppearance } from './appearance.js';
 import { startPushSync, usePushPrompt } from './push.js';
 import Wallpaper from './Wallpaper.jsx';
@@ -127,7 +127,6 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, []);
-  const sync = useSync(); // the dot on the Settings button in the phone's bottom bar
   const [modal, setModal] = useState(() => (needsTour() ? 'tour' : null)); // which pop-up is open: 'tour' | 'reminders' | 'settings' | 'account' | 'keys' | 'search' | null
   const [tab, setTab] = useState('tasks');  // which page a phone is showing: calendar | tasks | notes | settings
   const [settingsTab, setSettingsTab] = useState('style'); // the tab open on the phone's Settings page: style | general | account
@@ -174,7 +173,7 @@ export default function App() {
     function onSearchKey(event) {
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'k') return;
       event.preventDefault(); // (the browser would otherwise use it to focus its own search box)
-      setModal((current) => (current === 'search' ? null : 'search'));
+      if (!document.querySelector('.modal:not(.search)')) setModal(current => current === 'search' ? null : 'search');
     }
     window.addEventListener('keydown', onSearchKey);
     return () => window.removeEventListener('keydown', onSearchKey);
@@ -220,7 +219,7 @@ export default function App() {
     function onKey(event) {
       // Ignore the key if you're typing in a box, or something else already handled it.
       if (event.target.closest?.('input, textarea, select, [contenteditable]')) return; // (closest: the target can be the page itself)
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
 
       // Ctrl+Z = undo, Ctrl+Shift+Z = redo (Cmd on a Mac).
       if (event.ctrlKey || event.metaKey) {
@@ -330,6 +329,7 @@ export default function App() {
 
       {/* The little messages that slide in at the bottom, with the one-time notifications card above them. */}
       <Toasts>
+        <SyncReview />
         {pushPrompt.show && modal !== 'tour' && (
           <div className="push-prompt" role="dialog" aria-label="Notifications">
             <span>Get a notification when a task or reminder is due?</span>

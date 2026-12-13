@@ -4,7 +4,7 @@
 //   - The backend is one Supabase table called `records`.
 //     Each row is one item: (user_id, tbl, id, data, deleted, updated_at).
 //   - PUSH (upload): every item marked _dirty in store.js is sent to the table, but never over a newer version that
-//     another device saved meanwhile (see push below: that becomes a "conflicted copy" instead).
+//     another device saved meanwhile (see push below: that record waits for review).
 //   - PULL (download): fetch rows that changed on the server since the last pull.
 //   - REALTIME: Supabase tells us when a row changes on another device, and we pull right away.
 //   - The server stamps `updated_at` itself, so your phone's clock and your laptop's clock
@@ -13,6 +13,7 @@
 
 import { useSyncExternalStore } from 'react';
 import { applyRemote, dirtyRecords, exportJson, markAllDirty, markClean, resetAll, resolveConflicts, subscribe as onStoreChange } from './store.js';
+import { flushNoteSaves } from './noteSave.js';
 import { storage } from './storage.js';
 
 
@@ -64,6 +65,12 @@ let status = { user: null, sync: syncConfigured ? 'signed-out' : 'off', error: '
 // Components that want to be told when the status changes.
 const listeners = new Set();
 
+// A Supabase session may have changed while this browser still holds the previous
+// account's data. Do not rebuild notifications until the local owner matches.
+export function isSyncUser(id) {
+  return !!id && status.user?.id === id;
+}
+
 // Change part of the status and tell everyone.
 function setStatus(changes) {
   status = { ...status, ...changes };
@@ -105,11 +112,8 @@ export function onSynced(task) {
 // ---- PUSH: upload every changed item ----
 // Two devices can change the same item while one of them is offline. So an item that came from the server remembers the
 // server's stamp on it (_base), and its upload only goes through if the server still has that version ("compare and set").
-// If the server has something newer, that is a conflict: the server's version is kept, and for tasks and notes the local
-// edit is kept as a "(conflicted copy)" next to it (resolveConflicts in store.js). Nothing is silently overwritten.
-// Items the server has never seen, and settings (where the last change should simply win), are upserted as before.
-// Returns how many conflicted copies were made. `client` is the Supabase connection (a stand-in in the tests).
-export async function push(client, userId) {
+// Returns the number of conflicts waiting for review. Ignore responses belonging to a previous login.
+export async function push(client, userId, isCurrent = () => true) {
   const toRow = ({ t, rec }) => {
     const { _dirty, _deleted, _base, id, ...data } = rec; // `data` = everything else about the item
     return { user_id: userId, tbl: t, id, data, deleted: !!_deleted };
@@ -118,7 +122,7 @@ export async function push(client, userId) {
 
   const dirty = dirtyRecords();
   const fresh = dirty.filter(({ t, rec }) => !rec._base || t === 'settings');
-  const known = dirty.filter((item) => !fresh.includes(item));
+  const known = dirty.filter(({ t, rec }) => rec._base && t !== 'settings');
 
   // A setting this device has never downloaded (say the theme picked on a new phone before signing in) is merged into
   // the account's copy instead of replacing it: what was set here wins, everything else on the account is kept.
@@ -134,18 +138,33 @@ export async function push(client, userId) {
     return item.t === 'settings' && onServer[row.id] ? { ...row, data: { ...onServer[row.id], ...row.data } } : row;
   };
 
-  // New items (and settings): 200 at a time. upsert = insert, or update if it exists.
-  for (let i = 0; i < fresh.length; i += 200) {
-    const chunk = fresh.slice(i, i + 200);
-    const { data, error } = await client.from('records').upsert(chunk.map(withServer)).select('tbl,id,updated_at');
-    if (error) throw error;
-    markClean(chunk, stampsOf(data));
+  // Restored backups have no revision stamps. Insert new documents without ever
+  // replacing a matching server ID. A skipped row goes through normal conflict review.
+  const conflicts = [];
+  const inserts = fresh.filter(({ t }) => t !== 'settings' && t !== 'completions');
+  const upserts = fresh.filter(({ t }) => t === 'settings' || t === 'completions');
+  for (const batch of [inserts, upserts]) {
+    for (let i = 0; i < batch.length; i += 200) {
+      if (!isCurrent()) return 0;
+      const chunk = batch.slice(i, i + 200);
+      const { data, error } = await client.from('records')
+        .upsert(chunk.map(withServer), { ignoreDuplicates: batch === inserts })
+        .select('tbl,id,updated_at');
+      if (error) throw error;
+      if (!isCurrent()) return 0;
+      const stamps = stampsOf(data);
+      const done = [];
+      for (const item of chunk) {
+        if (stamps[item.t + ':' + item.rec.id]) done.push(item);
+        else conflicts.push(item);
+      }
+      markClean(done, stamps);
+    }
   }
 
-  // Items the server already has: each one only if the server still has the version this edit started from.
-  // 10 at a time, side by side.
-  const conflicts = [];
+  // Update known records only against their original revision, ten at a time.
   for (let i = 0; i < known.length; i += 10) {
+    if (!isCurrent()) return 0;
     const chunk = known.slice(i, i + 10);
     const results = await Promise.all(
       chunk.map((item) => {
@@ -172,6 +191,7 @@ export async function push(client, userId) {
         conflicts.push(chunk[j]); // the server's version is newer than the one this edit started from
       }
     });
+    if (!isCurrent()) return 0;
     markClean(done, stamps);
   }
 
@@ -181,11 +201,15 @@ export async function push(client, userId) {
   const found = [];
   for (const t of new Set(conflicts.map((item) => item.t))) {
     const ids = conflicts.filter((item) => item.t === t).map((item) => item.rec.id);
-    const { data, error } = await client.from('records').select('tbl,id,data,deleted,updated_at').eq('user_id', userId).eq('tbl', t).in('id', ids);
-    if (error) throw error;
-    for (const row of data ?? []) found.push({ t, id: row.id, row });
+    for (let i = 0; i < ids.length; i += 100) {
+      if (!isCurrent()) return 0;
+      const { data, error } = await client.from('records').select('tbl,id,data,deleted,updated_at')
+        .eq('user_id', userId).eq('tbl', t).in('id', ids.slice(i, i + 100));
+      if (error) throw error;
+      for (const row of data ?? []) found.push({ t, id: row.id, row });
+    }
   }
-  return resolveConflicts(found);
+  return isCurrent() ? resolveConflicts(found) : 0;
 }
 
 // Upload local changes, then download remote changes.
@@ -204,10 +228,10 @@ export async function syncNow() {
 
   try {
     // ---- PUSH: upload changed items ----
-    const copies = await push(supabase, user.id);
-    if (copies) again = true; // conflicted copies were made: upload them too
-
-
+    const current = () => status.user === user;
+    flushNoteSaves();
+    await push(supabase, user.id, current);
+    if (!current()) return;
 
     // ---- PULL: download rows that changed since last time ----
     let cursor = storage.get(cursorKey(user.id)) || '1970-01-01T00:00:00Z';
@@ -221,8 +245,10 @@ export async function syncNow() {
         .limit(500);
       if (error) throw error;
 
+      if (!current()) return;
       if (data.length === 0) break; // nothing new
 
+      flushNoteSaves();
       applyRemote(data);
       cursor = data[data.length - 1].updated_at;
       storage.set(cursorKey(user.id), cursor);
@@ -233,7 +259,7 @@ export async function syncNow() {
     setStatus({ sync: 'synced' });
     for (const task of afterSync) Promise.resolve(task(supabase, user)).catch(() => {});
   } catch (error) {
-    setStatus({ sync: 'error', error: error.message || String(error) });
+    if (status.user === user) setStatus({ sync: 'error', error: error.message || String(error) });
   } finally {
     busy = false;
     if (again) {
@@ -290,11 +316,16 @@ function onUser(user) {
   if (owner && owner !== user.id) {
     // A DIFFERENT account was using this browser: its data is cleared so the two never mix. A copy of it is kept on this
     // device first (Settings > Account offers it as a download), so edits it had not synced yet are never simply gone.
-    try {
-      storage.set(PREVIOUS_BACKUP, exportJson());
-    } catch {
-      // storage full or blocked: nothing more can be kept
+    flushNoteSaves();
+    const backup = exportJson();
+    storage.set(PREVIOUS_BACKUP, backup);
+    if (storage.get(PREVIOUS_BACKUP) !== backup) {
+      stopListening();
+      setStatus({ user: null, sync: 'error', error: 'Could not back up this device. Free space before switching accounts.' });
+      return;
     }
+    // The previous cursor belongs to a database that is about to be cleared.
+    storage.set(cursorKey(user.id), '');
     resetAll();
   } else if (!owner) {
     // First sign-in ever: whatever you made before signing in now belongs to this account.

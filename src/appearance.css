@@ -1133,11 +1133,16 @@ html[data-theme="terminal"] :is(.col-head h1, .col-head h2, .sheet-head h2, .mod
   font-weight: 500;
   font-size: 22px;
 }
+html[data-theme="terminal"] .task-form { position: relative; }
+html[data-theme="terminal"] #task-title { padding-inline-start: 18px; }
 html[data-theme="terminal"] .task-form::before {
   content: ">";
   color: var(--accent);
-  align-self: center;
-  padding-left: 12px;
+  position: absolute;
+  left: 16px;
+  top: 8px;
+  line-height: 36px;
+  pointer-events: none;
 }
 
 

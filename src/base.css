@@ -116,7 +116,7 @@ button {
 }
 .col {
   border-radius: var(--col-radius);
-  padding: 40px 36px;
+  padding: clamp(20px, 3vh, 32px) clamp(16px, 2vw, 32px);
   display: flex;
   flex-direction: column;
   gap: 24px;
@@ -129,9 +129,10 @@ button {
 
 .col-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
 }
 .col-head h1,
 .col-head h2 {
@@ -139,11 +140,8 @@ button {
   font-family: var(--serif);
   font-weight: 400;
   letter-spacing: -0.02em;
-  line-height: 1;
-}
-.col-head h1,
-.col-head h2 {
-  font-size: 44px;
+  line-height: 1.07;
+  font-size: clamp(34px, 3.1vw, 44px);
 }
 
 /* calendar placeholder */
@@ -305,35 +303,20 @@ button {
   flex: 0 1 auto;
   min-width: 0;
   font-size: 16px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
   transition: color 0.25s ease;
   position: relative;
 }
-/* strike line draws across instead of popping in */
-.task-title::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 52%;
-  height: 1px;
-  width: 100%;
-  background: var(--muted);
-  transform: scaleX(0);
-  transform-origin: left;
-  transition: transform 0.2s var(--ease);
-}
 .task.done .task-title {
   color: var(--faint-text);
-}
-.task.done .task-title::after {
-  transform: scaleX(1);
+  text-decoration: line-through 1px var(--muted);
 }
 
 .due {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
   color: var(--muted);
   flex-shrink: 0;
   margin-left: auto;
@@ -349,6 +332,8 @@ button {
 }
 
 .del {
+  display: inline-grid;
+  place-items: center;
   width: 28px;
   height: 28px;
   padding: 0;
@@ -386,8 +371,8 @@ button {
 
 /* notes */
 .btn-ghost {
-  height: 32px;
-  padding: 0 12px;
+  min-height: 32px;
+  padding: 5px 12px;
   border-radius: var(--r-sm);
   border: var(--bw) solid var(--line);
   background: transparent;
@@ -498,7 +483,14 @@ button {
 .note-foot {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.note-foot [role="status"] {
+  margin-right: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 #note-saved {
   transition: opacity 0.4s ease;

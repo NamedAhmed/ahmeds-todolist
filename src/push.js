@@ -10,9 +10,9 @@
 //   - The service worker (public/push-sw.js) shows the notification, even when the app is closed.
 //   On an iPhone the app must be added to the Home Screen first. Sign in is needed (the server has to know it is you).
 
-import { all, getState, subscribe } from './store.js';
+import { getState, subscribe } from './store.js';
 import { useEffect, useState } from 'react';
-import { connect, syncConfigured, useSync } from './sync.js';
+import { connect, isSyncUser, syncConfigured, useSync } from './sync.js';
 import { addDays, formatTime, isDone, reminderOccursOn, todayStr } from './lib.js';
 import { storage } from './storage.js';
 
@@ -38,7 +38,7 @@ async function signedIn() {
   const supabase = await connect();
   if (!supabase) return false;
   const { data } = await supabase.auth.getSession();
-  return !!data.session;
+  return isSyncUser(data.session?.user.id);
 }
 
 // ---- Turning it on and off ----
@@ -94,6 +94,15 @@ function at(date, time) {
 // 15 -> "15 minutes", 60 -> "1 hour", 1440 -> "1 day".
 const leadText = (minutes) => (minutes >= 1440 ? `${minutes / 1440} day` : minutes >= 60 ? `${minutes / 60} hour${minutes > 60 ? 's' : ''}` : `${minutes} minutes`);
 
+// Pending decisions must not change another device's notification schedule.
+function scheduledItems(state, table) {
+  return Object.values(state[table]).map(item => {
+    const row = item._conflict;
+    if (!row) return item;
+    return row.deleted ? null : { ...row.data, id: item.id };
+  }).filter(item => item && !item._deleted && !item.trashed);
+}
+
 // Every notification due in the next DAYS_AHEAD days: [{ key, fire_at, title, body }].
 // `defaultTime` ('09:00', or '' for none) is used for tasks and reminders that have a day but no time.
 // `lead` is minutes: for things with a time of their own, an extra notification that long before.
@@ -110,13 +119,13 @@ export function buildSchedule(state, defaultTime, now = new Date(), lead = 0) {
     }
   };
 
-  for (const task of all(state, 'tasks')) {
+  for (const task of scheduledItems(state, 'tasks')) {
     if (task.done || !task.due || task.due > last) continue;
     const time = task.due_time || defaultTime;
     if (time) add('task', task.id, at(task.due, time), task.title, task.due_time ? `Due at ${formatTime(task.due_time)}` : 'Due today', !!task.due_time);
   }
 
-  for (const reminder of all(state, 'reminders')) {
+  for (const reminder of scheduledItems(state, 'reminders')) {
     const time = reminder.time || defaultTime;
     if (!time) continue;
     for (let day = today; day <= last; day = addDays(day, 1)) {

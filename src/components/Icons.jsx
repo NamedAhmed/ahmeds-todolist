@@ -9,6 +9,20 @@
 const circle = (x, y, r) => `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
 
 const PATHS = {
+  copy: 'M8 8h12v13H8zM15 5V3H4v12h1',
+  sort: 'M8 4v16m-4-4 4 4 4-4M16 20V4m-4 4 4-4 4 4',
+  filter: 'M3 5h18M6 12h12M9 19h6',
+  bold: 'M6 4h7a4 4 0 0 1 0 8H6zm0 8h8a4 4 0 0 1 0 8H6z',
+  italic: 'M10 4h9M5 20h9M15 4 9 20',
+  underline: 'M6 3v8a6 6 0 0 0 12 0V3M4 21h16',
+  strike: 'M17 6c-2-4-10-4-10 1 0 2 1 3 3 4M4 12h16M15 13c5 3 2 8-3 8-3 0-5-1-6-3',
+  headingOne: 'M3 5v14m9-14v14m-9-7h9m4 0 3-2v9',
+  headingTwo: 'M3 5v14m9-14v14m-9-7h9m4 0a2.5 2.5 0 0 1 5 0c0 2-5 4-5 7h5',
+  numbered: 'M9 6h12M9 12h12M9 18h12M3 5l1-1v5M2.5 15c0-2 3-2 3 0 0 1-3 2.5-3 4h3',
+  check: 'M4 12l5 5L20 6',
+  checklist: 'M9 6h12M9 17h12M2 6l2 2 3-4M2 17l2 2 3-4',
+  quote: 'M4 5h6v8c0 3-2 5-5 6l-1-2c2-1 3-2 3-5H4zM14 5h6v8c0 3-2 5-5 6l-1-2c2-1 3-2 3-5h-3z',
+  code: 'M6 7l-5 5 5 5M18 7l5 5-5 5M14 4l-4 16',
   plus: 'M12 5v14M5 12h14',
   x: 'M6 6l12 12M18 6L6 18',
   trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12M9 7V4h6v3',

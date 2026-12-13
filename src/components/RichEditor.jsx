@@ -5,6 +5,7 @@
 // (# , - , [] , > ) and Ctrl+B/I/U work as you type.
 
 import { useEffect, useRef, useState } from 'react';
+import Icon from './Icons.jsx';
 import { Extension } from '@tiptap/core';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
@@ -27,20 +28,20 @@ const Lines = Extension.create({
 
 // The buttons above the editor, for the phone (everything here also has a shortcut or a markdown form).
 const TOOLS = [
-  ['B', 'Bold', (c) => c.toggleBold(), (e) => e.isActive('bold')],
-  ['I', 'Italic', (c) => c.toggleItalic(), (e) => e.isActive('italic')],
-  ['U', 'Underline', (c) => c.toggleUnderline(), (e) => e.isActive('underline')],
-  ['S', 'Strikethrough', (c) => c.toggleStrike(), (e) => e.isActive('strike')],
+  ['bold', 'Bold', (c) => c.toggleBold(), (e) => e.isActive('bold')],
+  ['italic', 'Italic', (c) => c.toggleItalic(), (e) => e.isActive('italic')],
+  ['underline', 'Underline', (c) => c.toggleUnderline(), (e) => e.isActive('underline')],
+  ['strike', 'Strikethrough', (c) => c.toggleStrike(), (e) => e.isActive('strike')],
   null,
-  ['H1', 'Heading 1', (c) => c.toggleHeading({ level: 1 }), (e) => e.isActive('heading', { level: 1 })],
-  ['H2', 'Heading 2', (c) => c.toggleHeading({ level: 2 }), (e) => e.isActive('heading', { level: 2 })],
+  ['headingOne', 'Heading 1', (c) => c.toggleHeading({ level: 1 }), (e) => e.isActive('heading', { level: 1 })],
+  ['headingTwo', 'Heading 2', (c) => c.toggleHeading({ level: 2 }), (e) => e.isActive('heading', { level: 2 })],
   null,
-  ['•', 'Bulleted list', (c) => c.toggleBulletList(), (e) => e.isActive('bulletList')],
-  ['1.', 'Numbered list', (c) => c.toggleOrderedList(), (e) => e.isActive('orderedList')],
-  ['☐', 'To-do list', (c) => c.toggleTaskList(), (e) => e.isActive('taskList')],
+  ['list', 'Bulleted list', (c) => c.toggleBulletList(), (e) => e.isActive('bulletList')],
+  ['numbered', 'Numbered list', (c) => c.toggleOrderedList(), (e) => e.isActive('orderedList')],
+  ['checklist', 'To-do list', (c) => c.toggleTaskList(), (e) => e.isActive('taskList')],
   null,
-  ['❝', 'Quote', (c) => c.toggleBlockquote(), (e) => e.isActive('blockquote')],
-  ['</>', 'Code block', (c) => c.toggleCodeBlock(), (e) => e.isActive('codeBlock')],
+  ['quote', 'Quote', (c) => c.toggleBlockquote(), (e) => e.isActive('blockquote')],
+  ['code', 'Code block', (c) => c.toggleCodeBlock(), (e) => e.isActive('codeBlock')],
 ];
 
 export function RichEditor({ md, onMd }) {
@@ -74,20 +75,20 @@ export function RichEditor({ md, onMd }) {
       <div className="rich-tools" role="toolbar" aria-label="Formatting">
         {TOOLS.map((tool, index) => {
           if (!tool) return <span key={index} className="rich-sep" aria-hidden="true" />;
-          const [label, name, run, active] = tool;
+          const [icon, name, run, active] = tool;
           return (
-          <button
-            key={name}
-            type="button"
-            className={'btn-ghost rich-tool t-' + label.replace(/[^A-Za-z0-9]/g, '') + (active(editor) ? ' on' : '')}
-            aria-label={name}
-            aria-pressed={active(editor)}
-            title={name}
-            onMouseDown={(event) => event.preventDefault()} // keep the cursor where it is
-            onClick={() => run(editor.chain().focus()).run()}
-          >
-            {label}
-          </button>
+            <button
+              key={name}
+              type="button"
+              className={'rich-tool' + (active(editor) ? ' on' : '')}
+              aria-label={name}
+              aria-pressed={active(editor)}
+              title={name}
+              onMouseDown={(event) => event.preventDefault()} // keep the cursor where it is
+              onClick={() => run(editor.chain().focus()).run()}
+            >
+              <Icon name={icon} size={16} strokeWidth={icon === 'bold' ? 3 : 1.8} />
+            </button>
           );
         })}
       </div>
