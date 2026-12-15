@@ -348,10 +348,10 @@ function DailyRow({ s, daily, date, today, now, onEdit }) {
   if (streak >= 30) flameSize = 18;
   else if (streak >= 7) flameSize = 16;
 
-  // Keep the daily and its completion history recoverable for 30 days.
-  function trash() {
+  // Keep the daily and its completion history in the archive.
+  function archive() {
     commit('daily trashed', [{ t: 'dailies', id: daily.id, patch: { trashed: Date.now() } }]);
-    toast(`“${daily.name}” moved to Recently Deleted.`, { undoable: true });
+    toast(`“${daily.name}” archived.`, { undoable: true });
   }
 
   return (
@@ -385,7 +385,7 @@ function DailyRow({ s, daily, date, today, now, onEdit }) {
         </motion.b>
       </span>
 
-      <button className="del" aria-label={`Move ${daily.name} to Recently Deleted`} title="Move to Recently Deleted" onClick={trash}>
+      <button className="del" aria-label={`Archive ${daily.name}`} title="Archive" onClick={archive}>
         ×
       </button>
     </motion.li>

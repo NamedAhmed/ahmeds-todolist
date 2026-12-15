@@ -10,7 +10,7 @@
 // It slides up from the bottom without covering the page (Sheet.jsx), so changes show up live.
 
 import { useRef, useState } from 'react';
-import { allIncludingTrashed, commit, deletePermanently, exportJson, importJson, TRASH_RETENTION_MS, useStore } from '../store.js';
+import { allIncludingTrashed, commit, deletePermanently, exportJson, importJson, useStore } from '../store.js';
 import { PREVIOUS_BACKUP, sendCode, signOut, supabase, syncNow, useSync, verifyCode } from '../sync.js';
 import { quip } from '../lib.js';
 import Icon from './Icons.jsx';
@@ -331,7 +331,7 @@ export function AccountModal({ onClose }) {
 const TABS = [
   ['style', 'Style', 'palette'],
   ['general', 'General', 'sliders'],
-  ['deleted', 'Recently Deleted', 'trash'],
+  ['deleted', 'Archive', 'archive'],
 ];
 
 // On a phone Settings is a page of its own (a tab in the bottom bar) instead of a sheet, with Account as one more tab.
@@ -344,7 +344,6 @@ const DELETED_TABLES = [
   ['reminders', 'Reminder', 'Reminders'],
   ['notes', 'Note', 'Notes'],
 ];
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 function deletedAt(item) {
   if (item.trashed == null || item.trashed === '') return null;
@@ -362,14 +361,10 @@ function deletedTitle(table, item) {
   return item.title || (item.parent ? 'Untitled step' : 'Untitled task');
 }
 
-function recentlyDeletedItems(state, now = Date.now()) {
-  const cutoff = now - TRASH_RETENTION_MS;
+function archivedItems(state) {
   const items = DELETED_TABLES.flatMap(([table, kind]) =>
     allIncludingTrashed(state, table)
-      .filter((item) => {
-        const at = deletedAt(item);
-        return at !== null && at > cutoff;
-      })
+      .filter((item) => deletedAt(item) !== null)
       .map((item) => ({
         table,
         kind: table === 'tasks' ? (item.parent ? 'Step' : item.kind === 'project' ? 'Project' : 'Task') : kind,
@@ -403,10 +398,10 @@ function discardChanges(entries, state) {
   deletePermanently(changes);
 }
 
-function RecentlyDeleted() {
+function Archive() {
   const state = useStore();
   const [filter, setFilter] = useState('all');
-  const items = recentlyDeletedItems(state);
+  const items = archivedItems(state);
   const visible = filter === 'all' ? items : items.filter((entry) => entry.table === filter);
   const counts = Object.fromEntries(DELETED_TABLES.map(([table]) => [table, items.filter((entry) => entry.table === table).length]));
 
@@ -423,20 +418,20 @@ function RecentlyDeleted() {
   }
 
   return (
-    <section className="recently-deleted" aria-label="Recently Deleted">
+    <section className="recently-deleted" aria-label="Archive">
       <header className="deleted-heading">
         <div>
-          <h3>Recently Deleted</h3>
-          <p className="hint">Deleted items stay here for 30 days, then they’re permanently removed.</p>
+          <h3>Archive</h3>
+          <p className="hint">Archived items stay here until you restore them or choose to delete them forever.</p>
         </div>
         {items.length > 0 && (
           <button className="btn-ghost danger" type="button" onClick={() => deleteForever(items)}>
-            Empty Recently Deleted
+            Empty Archive
           </button>
         )}
       </header>
 
-      <div className="deleted-filters" role="group" aria-label="Filter deleted items">
+      <div className="deleted-filters" role="group" aria-label="Filter archived items">
         <button type="button" className={'chip' + (filter === 'all' ? ' solid' : '')} aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>
           All <span>{items.length}</span>
         </button>
@@ -450,7 +445,6 @@ function RecentlyDeleted() {
       {visible.length > 0 ? (
         <ul className="deleted-list">
           {visible.map((entry) => {
-            const daysLeft = Math.max(1, Math.ceil((entry.at + TRASH_RETENTION_MS - Date.now()) / DAY_MS));
             const when = new Date(entry.at).toLocaleDateString([], { dateStyle: 'medium' });
             return (
               <li className="deleted-item" key={`${entry.table}:${entry.item.id}`}>
@@ -458,7 +452,7 @@ function RecentlyDeleted() {
                   <span className="deleted-kind mono">{entry.kind}</span>
                   <strong>{deletedTitle(entry.table, entry.item)}</strong>
                   <span className="deleted-meta">
-                    Deleted {when} · {daysLeft} {daysLeft === 1 ? 'day' : 'days'} left
+                    Archived {when}
                     {entry.members?.length > 1 && ` · includes ${entry.members.length - 1} ${entry.members.length === 2 ? 'step' : 'steps'}`}
                   </span>
                 </div>
@@ -476,9 +470,9 @@ function RecentlyDeleted() {
         </ul>
       ) : (
         <div className="deleted-empty">
-          <Icon name="trash" size={24} />
-          <p>{items.length ? `No deleted ${filter} yet.` : 'Nothing deleted recently.'}</p>
-          <span className="hint">Items you delete from Tasks, Dailies, Reminders, or Notes will show up here.</span>
+          <Icon name="archive" size={24} />
+          <p>{items.length ? `No archived ${filter} yet.` : 'Your archive is empty.'}</p>
+          <span className="hint">Items you archive from Tasks, Dailies, Reminders, or Notes will show up here.</span>
         </div>
       )}
     </section>
@@ -507,7 +501,7 @@ export function SettingsPage({ tab, setTab }) {
         ))}
       </div>
       <div className="settings-page-body">
-        {tab === 'style' ? <StyleTab /> : tab === 'general' ? <GeneralTab /> : tab === 'deleted' ? <RecentlyDeleted /> : <AccountPanel />}
+        {tab === 'style' ? <StyleTab /> : tab === 'general' ? <GeneralTab /> : tab === 'deleted' ? <Archive /> : <AccountPanel />}
       </div>
     </section>
   );
@@ -536,7 +530,7 @@ export function SettingsSheet({ onClose }) {
 
   return (
     <Sheet title="Settings" tabs={tabs} onClose={onClose}>
-      {tab === 'style' ? <StyleTab /> : tab === 'general' ? <GeneralTab /> : <RecentlyDeleted />}
+      {tab === 'style' ? <StyleTab /> : tab === 'general' ? <GeneralTab /> : <Archive />}
     </Sheet>
   );
 }

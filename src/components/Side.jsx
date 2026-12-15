@@ -17,7 +17,7 @@ import { all, commit, getState, uid, useStore } from '../store.js';
 import { useAppearance } from '../appearance.js';
 import { noteMd, noteSavePatch } from '../notes.js';
 import { flushNoteSaves, pendingText, queueNoteSave } from '../noteSave.js';
-import { quip, shortDate, ymd } from '../lib.js';
+import { shortDate, ymd } from '../lib.js';
 import { sass, toast } from './Fire.jsx';
 import { newBlock } from './BlockEditor.jsx';
 import { BlocksEditor, MarkdownEditor } from './NoteEditors.jsx';
@@ -71,11 +71,11 @@ function Editor({ note }) {
     blockArea.current?.querySelector('.block-text, .rich, textarea')?.focus();
   }
 
-  // A note stays recoverable in Recently Deleted for 30 days.
-  function trashNote() {
+  // Keep archived notes recoverable until the user permanently deletes them.
+  function archiveNote() {
     flushNoteSaves();
-    commit('note trashed', [{ t: 'notes', id: note.id, patch: { trashed: Date.now() } }]);
-    toast(quip('noteDeleted', note.title), { undoable: true });
+    commit('note archived', [{ t: 'notes', id: note.id, patch: { trashed: Date.now() } }]);
+    toast(`“${note.title || 'Untitled note'}” archived.`, { undoable: true });
   }
 
   // Bring back an earlier copy. The text as it is now is kept in the history first.
@@ -115,8 +115,8 @@ function Editor({ note }) {
             History
           </button>
         )}
-        <button className="btn-ghost danger" type="button" onClick={trashNote} aria-label="Move note to Recently Deleted" title="Move note to Recently Deleted">
-          <Icon name="trash" size={16} />
+        <button className="btn-ghost" type="button" onClick={archiveNote} aria-label="Archive note" title="Archive note">
+          <Icon name="archive" size={16} />
         </button>
       </footer>
 
@@ -190,7 +190,7 @@ export function Notes({ onSearch }) {
   const active = notes.find((note) => note.id === activeId) ?? notes[0];
   const [dragId, setDragId] = useState(null); // the note being dragged, or null
 
-  // Selecting several notes: Ctrl/Cmd+click, then click more. Delete removes them all.
+  // Selecting several notes: Ctrl/Cmd+click, then click more. Archive removes them from the active list.
   const [picked, setPicked] = useState(() => new Set());
   const clearPicked = () => setPicked(new Set());
   function pick(event, id) {
@@ -202,10 +202,10 @@ export function Notes({ onSearch }) {
       return next;
     });
   }
-  function trashPicked() {
+  function archivePicked() {
     flushNoteSaves();
-    commit('notes trashed', [...picked].map((id) => ({ t: 'notes', id, patch: { trashed: Date.now() } })));
-    toast(`${picked.size} notes moved to Recently Deleted.`, { undoable: true });
+    commit('notes archived', [...picked].map((id) => ({ t: 'notes', id, patch: { trashed: Date.now() } })));
+    toast(`${picked.size} ${picked.size === 1 ? 'note' : 'notes'} archived.`, { undoable: true });
     clearPicked();
   }
 
@@ -288,8 +288,8 @@ export function Notes({ onSearch }) {
           {picked.size > 0 && (
             <div className="bulk-bar" role="toolbar" aria-label="Selected notes">
               <span className="mono">{picked.size} selected</span>
-              <button className="btn-ghost danger" type="button" onClick={trashPicked}>
-                Move to Recently Deleted
+              <button className="btn-ghost" type="button" onClick={archivePicked}>
+                Archive selected
               </button>
             </div>
           )}
