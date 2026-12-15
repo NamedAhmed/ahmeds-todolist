@@ -500,7 +500,7 @@ export function SettingsPage({ tab, setTab }) {
             onClick={() => setTab(id)}
           >
             <Icon name={icon} size={16} />
-            <span>{id === 'deleted' ? 'Deleted' : label}</span>
+            <span>{label}</span>
           </button>
         ))}
       </div>
