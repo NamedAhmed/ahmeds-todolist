@@ -6,7 +6,7 @@
 //   RowMenu               the "⋯" menu on each row
 //   rowKeys / stepFocus   keyboard controls shared by every row
 //   DueButton             the due date label on a row
-//   finishTask / reopenTask / removeTask   what happens on done / undone / delete
+//   finishTask / reopenTask / archiveTask   what happens on done / undone / archive
 //   Subtask, ProjectBody  the steps inside a "project"
 //   TaskRow               one task in the list
 //   ReminderRow           one reminder in the list
@@ -302,7 +302,7 @@ function DueButton({ due, time, today, done, onClick }) {
 // ======================================================================
 
 // How many tasks have ever been finished, kept in the synced `settings` table as { tasksCompleted }.
-// A finished task can be deleted later, so this is a running total rather than a count of what's in the list.
+// A finished task can be archived later, so this is a running total rather than a count of what's in the list.
 const STATS_ID = 'stats';
 const TASK_MILESTONES = [10, 25, 50, 100, 250, 500, 1000];
 
@@ -356,13 +356,13 @@ function reopenTask(task) {
   sass('reopened', [], { chance: 0.5 });
 }
 
-// Delete a task and all its steps. The toast has an Undo button.
-function removeTask(task) {
+// Archive a task and all its steps. The toast has an Undo button.
+function archiveTask(task) {
   const steps = subtasksOf(getState(), task.id);
   const trashed = Date.now();
   const changes = [task, ...steps].map((t) => ({ t: 'tasks', id: t.id, patch: { trashed, trash_group: task.id } }));
-  smooth(() => commit('task deleted', changes));
-  toast(quip('taskDeleted', task.title), { undoable: true });
+  smooth(() => commit('task archived', changes));
+  toast(`“${task.title}” archived.`, { undoable: true });
 }
 
 // The same for several tasks at once (the selection bar): one change, so one Undo brings them all back.
@@ -384,13 +384,13 @@ function finishTasks(tasks) {
   toast(`${count} ${count === 1 ? 'task' : 'tasks'} finished.`, { undoable: true });
 }
 
-function removeTasks(tasks) {
+function archiveTasks(tasks) {
   const trashed = Date.now();
   const changes = tasks.flatMap((task) =>
     [task, ...subtasksOf(getState(), task.id)].map((t) => ({ t: 'tasks', id: t.id, patch: { trashed, trash_group: task.id } }))
   );
-  smooth(() => commit('tasks deleted', changes));
-  toast(`${tasks.length} ${tasks.length === 1 ? 'task' : 'tasks'} deleted.`, { undoable: true });
+  smooth(() => commit('tasks archived', changes));
+  toast(`${tasks.length} ${tasks.length === 1 ? 'task' : 'tasks'} archived.`, { undoable: true });
 }
 
 
@@ -444,8 +444,8 @@ function Subtask({ sub }) {
         />
         <button
           className="del"
-          aria-label={`Delete ${sub.title}`}
-          onClick={() => commit('step deleted', [{ t: 'tasks', id: sub.id, patch: { trashed: Date.now() } }])}
+          aria-label={`Archive ${sub.title}`}
+          onClick={() => commit('step archived', [{ t: 'tasks', id: sub.id, patch: { trashed: Date.now() } }])}
         >
           <Icon name="x" size={14} />
         </button>
@@ -596,13 +596,13 @@ const TaskRow = memo(
       sass(n > 0 ? 'later' : 'earlier', [], { chance: 0.6 });
     }
 
-    // Delete this task, then move focus to a neighbouring row so keyboard users don't lose their place.
+    // Archive this task, then move focus to a neighbouring row so keyboard users don't lose their place.
     function remove() {
       const rows = rowsOf(liRef.current);
       const index = rows.indexOf(liRef.current);
       const neighbour = rows[index + 1] ?? rows[index - 1];
 
-      removeTask(task);
+      archiveTask(task);
       setTimeout(() => {
         if (neighbour?.isConnected) neighbour.focus();
       }, 80);
@@ -643,7 +643,7 @@ const TaskRow = memo(
       task.due && { label: 'No due date', icon: 'infinity', run: () => patch('made ongoing', { due: null, due_time: null }) },
       { label: isProject ? 'Turn into a task' : 'Turn into a project', icon: isProject ? 'task' : 'folder', run: turnIntoOtherKind },
       '-',
-      { label: 'Delete', icon: 'trash', danger: true, run: () => removeTask(task) },
+      { label: 'Archive', icon: 'archive', run: () => archiveTask(task) },
     ];
 
     // Inline style: the row moves aside while another one is dragged past it.
@@ -1545,14 +1545,14 @@ export default function Tasks({ today, day: pickedDay, filter: pickedFilter, set
             Done
           </button>
           <button
-            className="btn-ghost danger"
+            className="btn-ghost"
             disabled={!selected.size}
             onClick={() => {
-              removeTasks(top.filter((t) => selected.has(t.id)));
+              archiveTasks(top.filter((t) => selected.has(t.id)));
               clearSelection();
             }}
           >
-            Delete
+            Archive
           </button>
         </div>
       )}

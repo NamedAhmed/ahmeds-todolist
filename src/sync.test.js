@@ -4,7 +4,7 @@
 // The Supabase table is replaced by a small stand-in kept in memory (fakeTable below). It understands just the calls
 // push() makes, and stamps updated_at itself like the real server does.
 import { beforeEach, describe, expect, it } from 'vitest';
-import { all, applyRemote, chooseVersion, commit, dirtyRecords, getState, pendingConflicts, purgeExpiredTrash, resetAll, undo } from './store.js';
+import { all, applyRemote, chooseVersion, commit, dirtyRecords, getState, pendingConflicts, resetAll, undo } from './store.js';
 import { push } from './sync.js';
 
 const USER = 'user-1';
@@ -146,14 +146,14 @@ describe('push', () => {
     expect(server.rows.get('tasks:a').deleted).toBe(false);
   });
 
-  it('holds a note deletion for review and applies it only against the reviewed server revision', async () => {
+  it('holds a note archive for review and applies it only against the reviewed server revision', async () => {
     commit('add', [{ t: 'notes', id: 'n', patch: { title: 'Notes', md: 'local' } }]);
     await push(server, USER);
     server.serverEdit('notes', 'n', { data: { title: 'Notes', md: 'updated elsewhere' } });
     commit('trash', [{ t: 'notes', id: 'n', patch: { trashed: 100 } }]);
     expect(await push(server, USER)).toBe(1);
     expect(all(getState(), 'notes')).toEqual([]);
-    expect(purgeExpiredTrash()).toBe(0);
+    expect(getState().notes.n).toMatchObject({ trashed: 100, md: 'local' });
     expect(pendingConflicts(getState())).toHaveLength(1);
     expect(await push(server, USER)).toBe(0);
     const first = getState().notes.n;

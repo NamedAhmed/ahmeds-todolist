@@ -12,7 +12,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
 import { all, commit, uid, useStore } from '../store.js';
-import { DAILY_COLORS, DOW, MON, addDays, empties, formatTime, occursOn, pendingOccurrence, quip, ruleText, shortDate, toDate } from '../lib.js';
+import { DAILY_COLORS, DOW, MON, addDays, empties, formatTime, occursOn, pendingOccurrence, ruleText, shortDate, toDate } from '../lib.js';
 import { sass, toast } from './Fire.jsx';
 import Icon from './Icons.jsx';
 
@@ -145,9 +145,9 @@ export function RemindersModal({ today, onClose }) {
 
   const [editing, setEditing] = useState(null);
 
-  function deleteReminder(reminder) {
-    commit('reminder deleted', [{ t: 'reminders', id: reminder.id, patch: { trashed: Date.now() } }]);
-    toast(quip('reminderDeleted', reminder.title), { undoable: true });
+  function archiveReminder(reminder) {
+    commit('reminder archived', [{ t: 'reminders', id: reminder.id, patch: { trashed: Date.now() } }]);
+    toast(`“${reminder.title}” archived.`, { undoable: true });
   }
 
   return (
@@ -163,8 +163,8 @@ export function RemindersModal({ today, onClose }) {
                   </span>
                   <Icon name="pencil" size={16} />
                 </button>
-                <button className="btn-ghost danger" aria-label={`Delete ${reminder.title}`} onClick={() => deleteReminder(reminder)}>
-                  <Icon name="trash" size={16} />
+                <button className="btn-ghost" aria-label={`Archive ${reminder.title}`} onClick={() => archiveReminder(reminder)}>
+                  <Icon name="archive" size={16} />
                 </button>
               </li>
             ))}
@@ -465,7 +465,7 @@ const KEYS = [
       ['[  ]', 'Due a day earlier or later'],
       ['Alt ↑ ↓', 'Reorder'],
       ['m', 'Menu'],
-      ['Delete', 'Delete (Ctrl Z brings it back)'],
+      ['Delete', 'Archive (Ctrl Z brings it back)'],
     ],
   ],
   [

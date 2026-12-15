@@ -115,20 +115,9 @@ export function all(currentState, table) {
   return allIncludingTrashed(currentState, table).filter((item) => !item.trashed);
 }
 
-// All records that haven't been permanently deleted, including Recently Deleted items.
+// All records that haven't been permanently deleted, including archived items.
 export function allIncludingTrashed(currentState, table) {
   return Object.values(currentState[table]).filter((item) => !item._deleted);
-}
-
-export const TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
-
-function trashedTimestamp(value) {
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  if (typeof value !== 'string' || !value.trim()) return null;
-  const numeric = Number(value);
-  if (Number.isFinite(numeric)) return numeric;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) ? parsed : null;
 }
 
 const MINUTE_MS = 60000;
@@ -285,40 +274,6 @@ function forgetHistory(changes) {
   }
 }
 
-// Expire recoverable items after 30 days. Daily records and completions remain as history.
-// Expiry is permanent and is synced like any other change.
-export function purgeExpiredTrash(now = Date.now()) {
-  const expired = [];
-  for (const table of ['tasks', 'dailies', 'reminders', 'notes']) {
-    for (const item of allIncludingTrashed(state, table)) {
-      const removedAt = trashedTimestamp(item.trashed);
-      if (!item._conflict && removedAt !== null && removedAt <= now - TRASH_RETENTION_MS) expired.push({ t: table, id: item.id, removedAt });
-    }
-  }
-  if (!expired.length) return 0;
-
-  const expiredReminders = new Set(expired.filter(({ t }) => t === 'reminders').map(({ id }) => id));
-  const changes = expired.map(({ t, id, removedAt }) => {
-    if (t !== 'dailies') return { t, id, set: null };
-    const daily = state.dailies[id];
-    return {
-      t,
-      id,
-      patch: { trashed: null, archived: daily.archived || dateForTimestamp(removedAt) },
-    };
-  });
-  for (const completion of allIncludingTrashed(state, 'completions')) {
-    if (expiredReminders.has(completion.ref)) changes.push({ t: 'completions', id: completion.id, set: null });
-  }
-  deletePermanently(changes);
-  return expired.length;
-}
-
-function dateForTimestamp(timestamp) {
-  const date = new Date(timestamp);
-  const pad = (part) => String(part).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
 
 // Save a preference (theme, wallpaper...) in the `settings` table. Unlike commit(), this is NOT
 // added to the undo list, so Ctrl+Z never flips your theme back. It still syncs like everything else.
@@ -423,7 +378,7 @@ export function applyRemote(rows) {
 }
 
 // Keep both versions locally until the user decides. In particular, a trashed note
-// stays in Recently Deleted. Only the disputed record is held back from uploads.
+// stays in Archive. Only the disputed record is held back from uploads.
 const REVIEW_TABLES = ['notes', 'tasks', 'reminders', 'dailies'];
 export function pendingConflicts(s) {
   return REVIEW_TABLES.flatMap(t => Object.values(s[t]).filter(item => item._conflict).map(item => ({ t, item })));

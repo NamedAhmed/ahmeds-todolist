@@ -17,7 +17,7 @@ import { all, commit, getState, uid, useStore } from '../store.js';
 import { useAppearance } from '../appearance.js';
 import { noteMd, noteSavePatch } from '../notes.js';
 import { flushNoteSaves, pendingText, queueNoteSave } from '../noteSave.js';
-import { quip, shortDate, ymd } from '../lib.js';
+import { shortDate, ymd } from '../lib.js';
 import { sass, toast } from './Fire.jsx';
 import { newBlock } from './BlockEditor.jsx';
 import { BlocksEditor, MarkdownEditor } from './NoteEditors.jsx';
@@ -88,11 +88,11 @@ function Editor({ note }) {
     blockArea.current?.querySelector('.block-text, .rich, textarea')?.focus();
   }
 
-  // A note stays recoverable in Recently Deleted for 30 days.
-  function trashNote() {
+  // Keep archived notes recoverable until the user permanently deletes them.
+  function archiveNote() {
     flushNoteSaves();
-    commit('note trashed', [{ t: 'notes', id: note.id, patch: { trashed: Date.now() } }]);
-    toast(quip('noteDeleted', title), { undoable: true });
+    commit('note archived', [{ t: 'notes', id: note.id, patch: { trashed: Date.now() } }]);
+    toast(`?${title || "Untitled note"}? archived.`, { undoable: true });
   }
 
   // Bring back an earlier copy. The text as it is now is kept in the history first.
@@ -131,8 +131,8 @@ function Editor({ note }) {
             History
           </button>
         )}
-        <button className="btn-ghost danger" type="button" onClick={trashNote} aria-label="Move note to Recently Deleted" title="Move note to Recently Deleted">
-          <Icon name="trash" size={16} />
+        <button className="btn-ghost" type="button" onClick={archiveNote} aria-label="Archive note" title="Archive note">
+          <Icon name="archive" size={16} />
         </button>
       </footer>
 
@@ -211,7 +211,7 @@ export function Notes({ onSearch }) {
   const active = notes.find((note) => note.id === activeId) ?? notes[0];
   const [dragId, setDragId] = useState(null); // the note being dragged, or null
 
-  // Selecting several notes: Ctrl/Cmd+click, then click more. Delete removes them all.
+  // Selecting several notes: Ctrl/Cmd+click, then click more. Archive removes them from the active list.
   const [picked, setPicked] = useState(() => new Set());
   const [selectMode, setSelectMode] = useState(false);
   const selecting = selectMode || picked.size > 0;
@@ -231,14 +231,14 @@ export function Notes({ onSearch }) {
       return next;
     });
   }
-  function trashPicked(ids = picked) {
+  function archivePicked(ids = picked) {
     const targets = notes.filter(note => ids.has(note.id));
     if (!targets.length) return;
     flushNoteSaves();
     const trashed = Date.now();
-    commit('notes trashed', targets.map(({ id }) => ({ t: 'notes', id, patch: { trashed } })));
-    toast(targets.length === 1 ? quip('noteDeleted', getState().notes[targets[0].id].title)
-      : `${targets.length} notes moved to Recently Deleted.`, { undoable: true });
+    commit('notes archived', targets.map(({ id }) => ({ t: 'notes', id, patch: { trashed } })));
+    toast(targets.length === 1 ? `?${targets[0].title || "Untitled note"}? archived.`
+      : `${targets.length} notes archived.`, { undoable: true });
     clearPicked();
   }
   function listKey(event, id) {
@@ -246,7 +246,7 @@ export function Notes({ onSearch }) {
     if (event.key !== 'Delete' || (selecting && !picked.size) || dragId || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
     event.preventDefault();
     const index = notes.findIndex(note => note.id === id);
-    trashPicked(picked.size ? picked : new Set([id]));
+    archivePicked(picked.size ? picked : new Set([id]));
     requestAnimationFrame(() => {
       const remaining = document.querySelectorAll('.note-item');
       (remaining[Math.min(index, remaining.length - 1)] ?? document.querySelector('[aria-label="New note"]'))?.focus();
@@ -338,8 +338,8 @@ export function Notes({ onSearch }) {
           {selecting && (
             <div className="bulk-bar" role="toolbar" aria-label="Selected notes">
               <span className="mono bulk-count" aria-live="polite">{picked.size} <span>selected</span></span>
-              <button className="btn-ghost danger" type="button" disabled={!picked.size} onClick={() => trashPicked()}>
-                <Icon name="trash" size={15} /> Delete
+              <button className="btn-ghost" type="button" disabled={!picked.size} onClick={() => archivePicked()}>
+                <Icon name="archive" size={15} /> Archive
               </button>
             </div>
           )}

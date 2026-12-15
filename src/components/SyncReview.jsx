@@ -13,7 +13,7 @@ function Version({ label, table, item, onChoose }) {
       {deleted ? <p>Deleted permanently</p> : (
         <>
           <strong>{item.title || item.name || 'Untitled'}</strong>
-          {item.trashed && <p>In Recently Deleted</p>}
+          {item.trashed && <p>In Archive</p>}
           {table === 'notes' && <pre>{noteMd(item) || '(empty)'}</pre>}
           {table === 'tasks' && <p>{item.done ? 'Done' : 'Open'} · {item.due || 'No date'} {item.due_time} {item.note}</p>}
           {item.rule && <p>{ruleText(item.rule)} {item.time}</p>}
