@@ -2961,3 +2961,6 @@ html[data-theme="paper"] input[type="time"] {
   .modal.search { padding: 0; }
 
 }
+
+/* Google sign-in (GoogleButton.jsx): keeps its height while Google draws the button, so nothing jumps. */
+.google-signin { min-height: 44px; display: grid; justify-items: start; align-content: center; gap: 8px; }

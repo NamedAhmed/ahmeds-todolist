@@ -357,6 +357,14 @@ export async function verifyCode(email, token) {
   if (error) throw error;
 }
 
+// Google sign-in: the ID token from Google's button becomes a Supabase session (see GoogleButton.jsx).
+// With the same email as an existing account, Supabase signs into that account, so its data stays.
+export async function signInWithGoogle(token, nonce) {
+  const supabase = await connect();
+  const { error } = await supabase.auth.signInWithIdToken({ provider: 'google', token, nonce });
+  if (error) throw error;
+}
+
 // Sign out (after one last sync so nothing is lost).
 export async function signOut() {
   await syncNow();

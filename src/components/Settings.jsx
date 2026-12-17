@@ -9,7 +9,7 @@
 //
 // It slides up from the bottom without covering the page (Sheet.jsx), so changes show up live.
 
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { pendingConflicts, allIncludingTrashed, commit, deletePermanently, exportJson, importJson, useStore } from '../store.js';
 import { PREVIOUS_BACKUP, sendCode, signOut, supabase, syncNow, useSync, verifyCode } from '../sync.js';
 import { quip } from '../lib.js';
@@ -18,12 +18,14 @@ import { GeneralTab, StyleTab } from './Look.jsx';
 import Sheet from './Sheet.jsx';
 import { toast } from './Fire.jsx';
 import { Modal } from './Modals.jsx';
+import GoogleButton from './GoogleButton.jsx';
 
 
 // ======================================================================
 // ACCOUNT
 // ======================================================================
 // The sign-in part. How signing in works:
+//   0. Sign in with Google (GoogleButton.jsx), the same way as the Watchlist and Planner. Or, with an email code:
 //   1. You type your email and press "Email me" -> sendCode() asks Supabase to email you.
 //   2. The email has a link AND a code. Click the link, or type the code here -> verifyCode().
 //   3. Once signed in, sync.js takes over and keeps your data in sync.
@@ -48,6 +50,8 @@ function Account() {
   const [sent, setSent] = useState(false);   // has the email been sent yet?
   const [busy, setBusy] = useState(false);   // waiting for the server?
   const [error, setError] = useState('');    // an error message to show
+  const [byEmail, setByEmail] = useState(false); // the email-code form, for an account Google can't reach
+  const googleFailed = useCallback((err) => setError(signInProblem(err)), []);
 
   // No Supabase keys in the settings file (.env.local): syncing is switched off.
   if (!supabase) {
@@ -122,6 +126,18 @@ function Account() {
   else if (sent) buttonText = 'Sign in';
   else buttonText = 'Email me';
 
+  if (!byEmail) {
+    return (
+      <div className="stack">
+        {sync.error && <p role="alert">{sync.error}</p>}
+        <p className="hint">Sign in to sync between your laptop and phone. Use the Google account with the same email as before to keep your lists.</p>
+        <GoogleButton onError={googleFailed} />
+        {error && <p className="error">{error}</p>}
+        <button type="button" className="btn-ghost" onClick={() => { setError(''); setByEmail(true); }}>Use an email code instead</button>
+      </div>
+    );
+  }
+
   return (
     <form className="stack" onSubmit={submit}>
       {sync.error && <p role="alert">{sync.error}</p>}
@@ -164,6 +180,11 @@ function Account() {
         {sent && (
           <button type="button" className="btn-ghost" onClick={useAnotherEmail}>
             Use another email
+          </button>
+        )}
+        {!sent && (
+          <button type="button" className="btn-ghost" onClick={() => { setError(''); setByEmail(false); }}>
+            Use Google
           </button>
         )}
       </div>
