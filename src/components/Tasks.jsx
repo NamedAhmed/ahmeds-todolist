@@ -35,7 +35,7 @@ import DatePicker from './DatePicker.jsx';
 import { useAppearance } from '../appearance.js';
 import { storage } from '../storage.js';
 import { useSync } from '../sync.js';
-import { addPlannerTask, createPlannerProject, plannerConfigured, plannerCount, plannerLink, setPlannerStatus, usePlannerTasks } from '../planner.js';
+import { createPlannerProject, plannerConfigured, plannerCount, plannerLink, usePlannerTasks } from '../planner.js';
 
 
 // ======================================================================
@@ -530,104 +530,6 @@ function ProjectBody({ s, task }) {
 
 
 // ======================================================================
-// THE INSIDES OF A PLANNER PROJECT
-// ======================================================================
-// Its tasks come live from Planner. Ticking one ticks it there, and Planner's edits show up here.
-// `state` is what usePlannerTasks returned for this project.
-function PlannerBody({ task, state }) {
-  const { user } = useSync();
-  const [text, setText] = useState('');
-  const [pending, setPending] = useState({}); // task id -> status, while Planner saves it
-  const [fixing, setFixing] = useState(false);
-  const sections = state.data?.sections.filter((section) => section.tasks.length) ?? [];
-
-  function tick(item) {
-    const status = (pending[item.id] ?? item.status) === 2 ? 0 : 2;
-    setPending((all) => ({ ...all, [item.id]: status }));
-    if (status === 2) sass('stepDone', [], { chance: 0.25 });
-    setPlannerStatus(user, task.planner, item.id, status)
-      .catch(() => toast('Couldn’t update Planner. Try again.'))
-      .finally(() => setPending(({ [item.id]: _, ...rest }) => rest));
-  }
-
-  function add(event) {
-    event.preventDefault();
-    const title = text.trim();
-    if (!title) return;
-    setText('');
-    addPlannerTask(user, task.planner, uid(), title).catch(() => {
-      setText(title);
-      toast('Couldn’t add it to Planner. Try again.');
-    });
-  }
-
-  // The project is missing from Planner (it was never made, say offline). Make it now.
-  function setUp() {
-    setFixing(true);
-    createPlannerProject(user, { id: task.planner, name: task.title })
-      .catch(() => toast('Couldn’t reach Planner. Try again.'))
-      .finally(() => setFixing(false));
-  }
-
-  let body;
-  if (!user) body = <p className="planner-note">Sign in to see this project’s tasks.</p>;
-  else if (state.error) body = <p className="planner-note">Couldn’t load from Planner.</p>;
-  else if (state.data === null)
-    body = (
-      <p className="planner-note">
-        Not in Planner yet.{' '}
-        <button className="link-button" onClick={setUp} disabled={fixing}>Set it up</button>
-      </p>
-    );
-  else if (state.data)
-    body = sections.map((section) => (
-      <div key={section.name} className="planner-section">
-        {sections.length > 1 && <h4 className="tag">{section.name}</h4>}
-        <ul className="sub-list">
-          {section.tasks.map((item) => {
-            const status = pending[item.id] ?? item.status;
-            return (
-              <li key={item.id} className={'task sub' + (status === 2 ? ' done' : '')}>
-                <div className="task-main">
-                  <button className={'check' + (status === 1 ? ' doing' : '')} aria-pressed={status === 2} aria-label={item.title} onClick={() => tick(item)}>
-                    <CheckIcon />
-                  </button>
-                  <span className="task-title">{item.title}</span>
-                  {item.assignees.length > 0 && <span className="count">{item.assignees.join(', ')}</span>}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
-    ));
-
-  return (
-    <motion.div
-      className="project-body"
-      initial={{ height: 0, opacity: 0 }}
-      animate={{ height: 'auto', opacity: 1 }}
-      exit={{ height: 0, opacity: 0 }}
-      transition={{ type: 'spring', stiffness: 320, damping: 32 }}
-    >
-      <div className="project-inner">
-        {body}
-        {user && state.data && (
-          <form onSubmit={add}>
-            <input className="sub-add" value={text} onChange={(event) => setText(event.target.value)} placeholder="Add a task…" aria-label="New Planner task" />
-          </form>
-        )}
-        <a className="planner-open" href={plannerLink(task.planner)} target="_blank" rel="noopener noreferrer">
-          <Icon name="planner" size={15} />
-          Open in Planner
-        </a>
-      </div>
-    </motion.div>
-  );
-}
-
-
-// ======================================================================
 // ONE TASK ROW
 // ======================================================================
 // At rest a row is a check button, a name and a date. Hovering adds the drag grip and the "⋯" menu.
@@ -659,6 +561,7 @@ const TaskRow = memo(
     const linked = isProject && !!task.planner; // a Planner project: its tasks live in Planner
     const { user } = useSync();
     const planner = usePlannerTasks(linked ? task.planner : null);
+    const titleText = linked && !task.plannerAlias ? planner.data?.name || task.title : task.title;
     const done = task.done || closing;
     const steps = isProject ? subtasksOf(s, task.id) : [];
     const count = linked ? plannerCount(planner.data) : { done: steps.filter((step) => step.done).length, total: steps.length };
@@ -717,7 +620,7 @@ const TaskRow = memo(
     function onKeyDown(event) {
       rowKeys(event, {
         toggle,
-        enter: isProject ? () => onToggleOpen(task.id) : () => edit(true),
+        enter: linked ? () => window.open(plannerLink(task.planner), '_blank', 'noopener') : isProject ? () => onToggleOpen(task.id) : () => edit(true),
         rename: () => edit(true),
         date: () => setPicking(true),
         menu: () => setMenuOpen(true),
@@ -755,7 +658,7 @@ const TaskRow = memo(
       { label: task.due ? 'Change date' : 'Set a date', icon: 'calendar', run: () => setPicking(true) },
       task.due && { label: 'No due date', icon: 'infinity', run: () => patch('made ongoing', { due: null, due_time: null }) },
       { label: 'Open in Planner', icon: 'planner', run: () => window.open(plannerLink(task.planner), '_blank', 'noopener') },
-      { label: 'Unlink from Planner', icon: 'folder', run: () => patch('unlinked from Planner', { planner: null }) },
+      { label: 'Unlink from Planner', icon: 'folder', run: () => patch('unlinked from Planner', { planner: null, plannerAlias: false, title: titleText }) },
       '-',
       { label: 'Archive', icon: 'archive', run: () => archiveTask(task) },
     ] : [
@@ -795,7 +698,7 @@ const TaskRow = memo(
               tabIndex={-1}
               className={'check' + (isProject ? ' square' : '')}
               aria-pressed={done}
-              aria-label={'Done: ' + task.title}
+              aria-label={'Done: ' + titleText}
               onClick={toggle}
             >
               <CheckIcon />
@@ -803,17 +706,25 @@ const TaskRow = memo(
 
             {/* The name. For a project, clicking it unfolds it. */}
             <div className="task-label">
-              {isProject && !editing ? (
-                <button tabIndex={-1} className="task-title as-button" onClick={() => onToggleOpen(task.id)} aria-expanded={open}>
+              {linked && !editing ? (
+                <span className="linked-title">
+                  <span className="task-title">{titleText}</span>
+                  <a className="planner-open" href={plannerLink(task.planner)} target="_blank" rel="noopener noreferrer">
+                    <Icon name="planner" size={14} />Open in Planner
+                  </a>
+                </span>
+              ) : isProject && !editing ? (
+                <button tabIndex={-1} className="task-title as-button"
+                  onClick={() => onToggleOpen(task.id)} aria-expanded={open}>
                   {task.title}
                 </button>
               ) : (
                 <Title
-                  value={task.title}
+                  value={titleText}
                   editing={editing}
                   setEditing={edit}
                   onSave={(title) => {
-                    patch('task renamed', { title });
+                    patch('task renamed', linked ? { title, plannerAlias: title !== planner.data?.name } : { title });
                     sass('renamed', [], { chance: 0.3 });
                   }}
                 />
@@ -824,11 +735,6 @@ const TaskRow = memo(
             </div>
 
             <span className="row-end">
-              {linked && (
-                <span role="img" className="planner-mark" aria-label="Planner project" title="Planner project">
-                  <Icon name="planner" size={13} />
-                </span>
-              )}
               {isProject && (!linked || planner.data) && (
                 <span className="count">
                   {count.done}/{count.total}
@@ -869,7 +775,7 @@ const TaskRow = memo(
 
           {/* The unfolded project steps */}
           <AnimatePresence initial={false}>
-            {isProject && open && (linked ? <PlannerBody task={task} state={planner} /> : <ProjectBody s={s} task={task} />)}
+            {isProject && !linked && open && <ProjectBody s={s} task={task} />}
           </AnimatePresence>
         </>
       ),
@@ -995,6 +901,7 @@ function AddRow({ day, today }) {
   const [ongoing, setOngoing] = useState(false); // no due date: it just stays in the list
   const [picking, setPicking] = useState(false); // is the date picker window open?
   const [pickedTime, setPickedTime] = useState(undefined); // a time of day chosen by hand (null = none); undefined = not chosen
+  const [creating, setCreating] = useState(false);
   const [choosing, setChoosing] = useState(false); // asking "just a list, or a Planner project?"
   const { user } = useSync();
   const canPlan = plannerConfigured && !!user; // Planner needs the same sign-in
@@ -1007,8 +914,9 @@ function AddRow({ day, today }) {
   // The time of day: chosen by hand, else typed ("friday 5pm"). Only with a date.
   const dueTime = ongoing ? null : (pickedTime !== undefined ? pickedTime : (picked ? null : parsed?.time ?? null));
 
-  function submit(event, planner = false) {
+  async function submit(event, planner = false) {
     event?.preventDefault();
+    if (creating) return;
 
     // Use the text without the date part, unless the date was picked by hand.
     const title = (parsed && !picked && !ongoing ? parsed.title : text).trim();
@@ -1024,11 +932,21 @@ function AddRow({ day, today }) {
       requestAnimationFrame(() => document.getElementById('task-title')?.focus());
     }
 
-    // A Planner project is listed here right away; Planner makes its side in the background.
-    // If that fails, the project offers to set it up again when opened.
+    // Don't expose a link until Planner can open it.
     const id = planner ? uid() : null;
+    if (id) {
+      setCreating(true);
+      try {
+        await createPlannerProject(user, { id, name: title });
+      } catch {
+        toast('Couldn’t reach Planner. Try again.');
+        setChoosing(true);
+        return;
+      } finally {
+        setCreating(false);
+      }
+    }
     smooth(() => createTask({ title, due, dueTime, kind, planner: id }));
-    if (id) createPlannerProject(user, { id, name: title }).catch(() => toast('Couldn’t reach Planner. Open the project to try again.'));
 
     setText('');
     setPicked(null);
@@ -1048,7 +966,7 @@ function AddRow({ day, today }) {
     <>
     <form className="task-form" onSubmit={(event) => submit(event)} autoComplete="off">
       <input
-        id="task-title"
+        id="task-title" readOnly={creating}
         type="text"
         value={text}
         onChange={(event) => {
@@ -1075,7 +993,7 @@ function AddRow({ day, today }) {
         <Icon name={ongoing ? 'infinity' : 'calendar'} size={15} />
         {dueLabel}
       </button>
-      <button type="submit" className="btn-add" aria-label="Add" title="Add">
+      <button type="submit" className="btn-add" disabled={creating} aria-label="Add" title="Add">
         <Icon name="plus" size={18} />
       </button>
 
@@ -1420,7 +1338,7 @@ export default function Tasks({ today, day: pickedDay, filter: pickedFilter, set
       const task = getState().tasks[event.detail];
       if (!task) return;
       clearSelection();
-      if (task.kind === 'project') setOpenIds(previous => new Set(previous).add(task.id));
+      if (task.kind === 'project' && !task.planner) setOpenIds(previous => new Set(previous).add(task.id));
       if (task.done) setShowDone(true);
       else {
         const group = groupOf(task.due, today, null);

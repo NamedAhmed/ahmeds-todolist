@@ -896,40 +896,15 @@ button.due:hover {
 }
 
 /* Planner projects: tasks live in the Planner app */
-.planner-mark {
+.linked-title {
   display: inline-flex;
-  align-items: center;
-  color: var(--faint-text);
-}
-.planner-section {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.planner-section h4 {
-  margin: 4px 0 0;
-  font-weight: 400;
-}
-.task.sub .check.doing {
-  border-color: var(--blue);
-}
-.planner-note {
-  margin: 0;
-  font-size: 14px;
-  color: var(--muted);
-}
-.link-button {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--text);
-  font: inherit;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  max-width: 100%;
 }
 .planner-open {
-  align-self: flex-start;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 7px;

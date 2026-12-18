@@ -2,8 +2,7 @@
 //
 // How it works:
 //   - A to-do project with a `planner` field (a Planner project id) is a Planner project.
-//   - Its tasks live in Planner's database (Convex), not here. We watch them live and tick
-//     them there. Both apps share one Supabase sign-in, so the same access token works.
+//   - Its tasks live in Planner's database (Convex), not here. We show live progress only. Both apps share one Supabase sign-in, so the same access token works.
 //   - The Convex library is only downloaded once a Planner project needs it.
 //   - The project's own steps in this app are never deleted. Unlinking shows them again.
 
@@ -45,7 +44,7 @@ function connection(userId) {
           entry.watchers.forEach((watch) => watch(ok));
         }
       );
-      return { c, create: fn('link:create'), tasks: fn('link:tasks'), setStatus: fn('link:setStatus'), addTask: fn('link:addTask') };
+      return { c, create: fn('link:create'), tasks: fn('link:tasks') };
     }
   );
   client = entry;
@@ -61,16 +60,6 @@ function signedIn(user) {
 export async function createPlannerProject(user, { id, name, tasks }) {
   const { c, create } = await signedIn(user);
   return c.mutation(create, { id, name, ...(tasks?.length ? { tasks } : {}) });
-}
-
-export async function setPlannerStatus(user, id, task, status) {
-  const { c, setStatus } = await signedIn(user);
-  return c.mutation(setStatus, { id, task, status });
-}
-
-export async function addPlannerTask(user, id, task, title) {
-  const { c, addTask } = await signedIn(user);
-  return c.mutation(addTask, { id, task, title });
 }
 
 // The live task list of one Planner project.
