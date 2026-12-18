@@ -9,6 +9,6 @@ describe('Planner projects', () => {
   });
 
   it('links to the project in Planner', () => {
-    expect(plannerLink('abc')).toMatch(/\/\?p=abc$/);
+    expect(plannerLink('abc')).toMatch(/\/\?p=abc&setup=1$/);
   });
 });

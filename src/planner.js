@@ -17,7 +17,7 @@ const base = (import.meta.env.VITE_PLANNER_URL || 'https://planner.ahmedzia.ca')
 // Is Planner set up in this copy of the app? (It also needs Supabase, for the sign-in.)
 export const plannerConfigured = !!url && syncConfigured;
 
-export const plannerLink = (id) => `${base}/?p=${encodeURIComponent(id)}`;
+export const plannerLink = (id) => `${base}/?p=${encodeURIComponent(id)}&setup=1`;
 
 // One Convex connection per signed-in person. Signing in as someone else starts a new one.
 // `authed` is false when Planner refused the token, so the list can say so instead of looking empty.
