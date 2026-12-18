@@ -34,6 +34,8 @@ import { duplicateTask, rescheduleTasks } from '../taskActions.js';
 import DatePicker from './DatePicker.jsx';
 import { useAppearance } from '../appearance.js';
 import { storage } from '../storage.js';
+import { useSync } from '../sync.js';
+import { addPlannerTask, createPlannerProject, plannerConfigured, plannerCount, plannerLink, setPlannerStatus, usePlannerTasks } from '../planner.js';
 
 
 // ======================================================================
@@ -317,7 +319,8 @@ function finishTask(task) {
   const changes = [{ t: 'tasks', id: task.id, patch: { done: true, done_at: Date.now() } }];
 
   // Finishing a project also finishes all its steps that were still open.
-  if (task.kind === 'project') {
+  // (A Planner project's tasks live in Planner, so its hidden local steps stay as they were.)
+  if (task.kind === 'project' && !task.planner) {
     for (const step of subtasksOf(getState(), task.id)) {
       if (!step.done) {
         changes.push({ t: 'tasks', id: step.id, patch: { done: true, done_at: Date.now() } });
@@ -527,6 +530,104 @@ function ProjectBody({ s, task }) {
 
 
 // ======================================================================
+// THE INSIDES OF A PLANNER PROJECT
+// ======================================================================
+// Its tasks come live from Planner. Ticking one ticks it there, and Planner's edits show up here.
+// `state` is what usePlannerTasks returned for this project.
+function PlannerBody({ task, state }) {
+  const { user } = useSync();
+  const [text, setText] = useState('');
+  const [pending, setPending] = useState({}); // task id -> status, while Planner saves it
+  const [fixing, setFixing] = useState(false);
+  const sections = state.data?.sections.filter((section) => section.tasks.length) ?? [];
+
+  function tick(item) {
+    const status = (pending[item.id] ?? item.status) === 2 ? 0 : 2;
+    setPending((all) => ({ ...all, [item.id]: status }));
+    if (status === 2) sass('stepDone', [], { chance: 0.25 });
+    setPlannerStatus(user, task.planner, item.id, status)
+      .catch(() => toast('Couldn’t update Planner. Try again.'))
+      .finally(() => setPending(({ [item.id]: _, ...rest }) => rest));
+  }
+
+  function add(event) {
+    event.preventDefault();
+    const title = text.trim();
+    if (!title) return;
+    setText('');
+    addPlannerTask(user, task.planner, uid(), title).catch(() => {
+      setText(title);
+      toast('Couldn’t add it to Planner. Try again.');
+    });
+  }
+
+  // The project is missing from Planner (it was never made, say offline). Make it now.
+  function setUp() {
+    setFixing(true);
+    createPlannerProject(user, { id: task.planner, name: task.title })
+      .catch(() => toast('Couldn’t reach Planner. Try again.'))
+      .finally(() => setFixing(false));
+  }
+
+  let body;
+  if (!user) body = <p className="planner-note">Sign in to see this project’s tasks.</p>;
+  else if (state.error) body = <p className="planner-note">Couldn’t load from Planner.</p>;
+  else if (state.data === null)
+    body = (
+      <p className="planner-note">
+        Not in Planner yet.{' '}
+        <button className="link-button" onClick={setUp} disabled={fixing}>Set it up</button>
+      </p>
+    );
+  else if (state.data)
+    body = sections.map((section) => (
+      <div key={section.name} className="planner-section">
+        {sections.length > 1 && <h4 className="tag">{section.name}</h4>}
+        <ul className="sub-list">
+          {section.tasks.map((item) => {
+            const status = pending[item.id] ?? item.status;
+            return (
+              <li key={item.id} className={'task sub' + (status === 2 ? ' done' : '')}>
+                <div className="task-main">
+                  <button className={'check' + (status === 1 ? ' doing' : '')} aria-pressed={status === 2} aria-label={item.title} onClick={() => tick(item)}>
+                    <CheckIcon />
+                  </button>
+                  <span className="task-title">{item.title}</span>
+                  {item.assignees.length > 0 && <span className="count">{item.assignees.join(', ')}</span>}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    ));
+
+  return (
+    <motion.div
+      className="project-body"
+      initial={{ height: 0, opacity: 0 }}
+      animate={{ height: 'auto', opacity: 1 }}
+      exit={{ height: 0, opacity: 0 }}
+      transition={{ type: 'spring', stiffness: 320, damping: 32 }}
+    >
+      <div className="project-inner">
+        {body}
+        {user && state.data && (
+          <form onSubmit={add}>
+            <input className="sub-add" value={text} onChange={(event) => setText(event.target.value)} placeholder="Add a task…" aria-label="New Planner task" />
+          </form>
+        )}
+        <a className="planner-open" href={plannerLink(task.planner)} target="_blank" rel="noopener noreferrer">
+          <Icon name="planner" size={15} />
+          Open in Planner
+        </a>
+      </div>
+    </motion.div>
+  );
+}
+
+
+// ======================================================================
 // ONE TASK ROW
 // ======================================================================
 // At rest a row is a check button, a name and a date. Hovering adds the drag grip and the "⋯" menu.
@@ -555,9 +656,13 @@ const TaskRow = memo(
     const [picking, setPicking] = useState(false);   // is the date picker window open?
 
     const isProject = task.kind === 'project';
+    const linked = isProject && !!task.planner; // a Planner project: its tasks live in Planner
+    const { user } = useSync();
+    const planner = usePlannerTasks(linked ? task.planner : null);
     const done = task.done || closing;
     const steps = isProject ? subtasksOf(s, task.id) : [];
-    const percent = isProject ? progressOf(s, task) : 0;
+    const count = linked ? plannerCount(planner.data) : { done: steps.filter((step) => step.done).length, total: steps.length };
+    const percent = linked ? (count.total ? Math.round((100 * count.done) / count.total) : 0) : isProject ? progressOf(s, task) : 0;
 
     // Save a change to this task.
     function patch(label, changes) {
@@ -630,7 +735,30 @@ const TaskRow = memo(
       if (!isProject && !open) onToggleOpen(task.id); // a new project opens so you can add steps
     }
 
-    const menu = [
+    // Copy this project and its steps into a new Planner project. It is only linked once Planner has the copy,
+    // and the steps here are kept either way (unlinking shows them again).
+    async function moveToPlanner() {
+      const id = uid();
+      const copy = steps.map((step) => ({ id: step.id, title: step.title, done: !!step.done }));
+      try {
+        await createPlannerProject(user, { id, name: task.title, tasks: copy });
+      } catch {
+        toast('Couldn’t reach Planner. Nothing changed.');
+        return;
+      }
+      patch('moved to Planner', { planner: id });
+      toast(`“${task.title}” is now a Planner project.`, { undoable: true });
+    }
+
+    const menu = linked ? [
+      { label: 'Rename', icon: 'pencil', run: () => edit(true) },
+      { label: task.due ? 'Change date' : 'Set a date', icon: 'calendar', run: () => setPicking(true) },
+      task.due && { label: 'No due date', icon: 'infinity', run: () => patch('made ongoing', { due: null, due_time: null }) },
+      { label: 'Open in Planner', icon: 'planner', run: () => window.open(plannerLink(task.planner), '_blank', 'noopener') },
+      { label: 'Unlink from Planner', icon: 'folder', run: () => patch('unlinked from Planner', { planner: null }) },
+      '-',
+      { label: 'Archive', icon: 'archive', run: () => archiveTask(task) },
+    ] : [
       { label: 'Rename', icon: 'pencil', run: () => edit(true) },
       {
         label: 'Duplicate',
@@ -642,6 +770,7 @@ const TaskRow = memo(
       { label: task.due ? 'Change date' : 'Set a date', icon: 'calendar', run: () => setPicking(true) },
       task.due && { label: 'No due date', icon: 'infinity', run: () => patch('made ongoing', { due: null, due_time: null }) },
       { label: isProject ? 'Turn into a task' : 'Turn into a project', icon: isProject ? 'task' : 'folder', run: turnIntoOtherKind },
+      isProject && plannerConfigured && user && { label: 'Move to Planner', icon: 'planner', run: moveToPlanner },
       '-',
       { label: 'Archive', icon: 'archive', run: () => archiveTask(task) },
     ];
@@ -695,9 +824,14 @@ const TaskRow = memo(
             </div>
 
             <span className="row-end">
-              {isProject && (
+              {linked && (
+                <span role="img" className="planner-mark" aria-label="Planner project" title="Planner project">
+                  <Icon name="planner" size={13} />
+                </span>
+              )}
+              {isProject && (!linked || planner.data) && (
                 <span className="count">
-                  {steps.filter((step) => step.done).length}/{steps.length}
+                  {count.done}/{count.total}
                 </span>
               )}
               <DueButton due={task.due} time={task.due_time} today={today} done={done} onClick={() => setPicking(true)} />
@@ -734,10 +868,12 @@ const TaskRow = memo(
           )}
 
           {/* The unfolded project steps */}
-          <AnimatePresence initial={false}>{isProject && open && <ProjectBody s={s} task={task} />}</AnimatePresence>
+          <AnimatePresence initial={false}>
+            {isProject && open && (linked ? <PlannerBody task={task} state={planner} /> : <ProjectBody s={s} task={task} />)}
+          </AnimatePresence>
         </>
       ),
-      [task, today, done, comment, editing, menuOpen, picking, open, percent, projectTasks] // eslint-disable-line react-hooks/exhaustive-deps
+      [task, today, done, comment, editing, menuOpen, picking, open, percent, projectTasks, planner, user] // eslint-disable-line react-hooks/exhaustive-deps
     );
 
     return (
@@ -859,6 +995,9 @@ function AddRow({ day, today }) {
   const [ongoing, setOngoing] = useState(false); // no due date: it just stays in the list
   const [picking, setPicking] = useState(false); // is the date picker window open?
   const [pickedTime, setPickedTime] = useState(undefined); // a time of day chosen by hand (null = none); undefined = not chosen
+  const [choosing, setChoosing] = useState(false); // asking "just a list, or a Planner project?"
+  const { user } = useSync();
+  const canPlan = plannerConfigured && !!user; // Planner needs the same sign-in
 
   // Look for a date at the end of what is typed. (useMemo = only redo this when the text changes.)
   const parsed = useMemo(() => parseTyped(text), [text]);
@@ -868,14 +1007,28 @@ function AddRow({ day, today }) {
   // The time of day: chosen by hand, else typed ("friday 5pm"). Only with a date.
   const dueTime = ongoing ? null : (pickedTime !== undefined ? pickedTime : (picked ? null : parsed?.time ?? null));
 
-  function submit(event) {
-    event.preventDefault();
+  function submit(event, planner = false) {
+    event?.preventDefault();
 
     // Use the text without the date part, unless the date was picked by hand.
     const title = (parsed && !picked && !ongoing ? parsed.title : text).trim();
     if (!title) return;
 
-    smooth(() => createTask({ title, due, dueTime, kind }));
+    // A new project: first ask whether it should live in Planner.
+    if (kind === 'project' && canPlan && !choosing) {
+      setChoosing(true);
+      return;
+    }
+    if (choosing) {
+      setChoosing(false);
+      requestAnimationFrame(() => document.getElementById('task-title')?.focus());
+    }
+
+    // A Planner project is listed here right away; Planner makes its side in the background.
+    // If that fails, the project offers to set it up again when opened.
+    const id = planner ? uid() : null;
+    smooth(() => createTask({ title, due, dueTime, kind, planner: id }));
+    if (id) createPlannerProject(user, { id, name: title }).catch(() => toast('Couldn’t reach Planner. Open the project to try again.'));
 
     setText('');
     setPicked(null);
@@ -892,19 +1045,26 @@ function AddRow({ day, today }) {
   if (dueTime && !ongoing) dueLabel += ' · ' + formatTime(dueTime);
 
   return (
-    <form className="task-form" onSubmit={submit} autoComplete="off">
+    <>
+    <form className="task-form" onSubmit={(event) => submit(event)} autoComplete="off">
       <input
         id="task-title"
         type="text"
         value={text}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => {
+          setText(event.target.value);
+          setChoosing(false);
+        }}
         placeholder={kind === 'project' ? 'Add a project…' : 'Add a task…'}
         aria-label={kind === 'project' ? 'Project name' : 'Task name'}
       />
       <button
         type="button"
         className={'kind-switch' + (kind === 'project' ? ' on' : '')}
-        onClick={() => setKind(kind === 'task' ? 'project' : 'task')}
+        onClick={() => {
+          setKind(kind === 'task' ? 'project' : 'task');
+          setChoosing(false);
+        }}
         aria-pressed={kind === 'project'}
         title="Project: a task that holds smaller steps"
         aria-label={kind === 'project' ? 'Make it a task' : 'Make it a project'}
@@ -935,6 +1095,36 @@ function AddRow({ day, today }) {
         )}
       </AnimatePresence>
     </form>
+
+    {/* Just a list (the default, so Enter keeps it quick) or a project that lives in Planner */}
+    <AnimatePresence initial={false}>
+      {choosing && (
+        <motion.div
+          className="kind-choice"
+          role="group"
+          aria-label="What kind of project"
+          initial={{ height: 0, opacity: 0 }}
+          animate={{ height: 'auto', opacity: 1 }}
+          exit={{ height: 0, opacity: 0 }}
+          transition={{ type: 'spring', stiffness: 420, damping: 36 }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape') return;
+            setChoosing(false);
+            document.getElementById('task-title')?.focus();
+          }}
+        >
+          <button type="button" className="choice" autoFocus onClick={() => submit(null)}>
+            <Icon name="folder" size={15} />
+            Just a list
+          </button>
+          <button type="button" className="choice" onClick={() => submit(null, true)}>
+            <Icon name="planner" size={15} />
+            Planner project
+          </button>
+        </motion.div>
+      )}
+    </AnimatePresence>
+    </>
   );
 }
 
@@ -999,14 +1189,14 @@ function minuteTimestamp() {
 
 // Save a new task (or project). New tasks go to the TOP of the list: they get a position smaller than all the others.
 // The Add box uses this, and so does the first-launch tour (Onboarding.jsx).
-export function createTask({ title, due, dueTime = null, kind = 'task' }) {
+export function createTask({ title, due, dueTime = null, kind = 'task', planner }) {
   const positions = all(getState(), 'tasks')
     .filter((t) => !t.parent)
     .map((t) => t.position ?? 0);
   const top = Math.min(0, ...positions);
 
   commit(kind === 'project' ? 'project added' : 'task added', [
-    { t: 'tasks', id: uid(), patch: { title, due, due_time: dueTime, done: false, kind, position: top - 1, created: minuteTimestamp() } },
+    { t: 'tasks', id: uid(), patch: { title, due, due_time: dueTime, done: false, kind, position: top - 1, created: minuteTimestamp(), ...(planner ? { planner } : {}) } },
   ]);
 }
 

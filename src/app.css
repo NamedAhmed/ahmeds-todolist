@@ -895,6 +895,85 @@ button.due:hover {
   transition: width 0.4s var(--ease);
 }
 
+/* Planner projects: tasks live in the Planner app */
+.planner-mark {
+  display: inline-flex;
+  align-items: center;
+  color: var(--faint-text);
+}
+.planner-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.planner-section h4 {
+  margin: 4px 0 0;
+  font-weight: 400;
+}
+.task.sub .check.doing {
+  border-color: var(--blue);
+}
+.planner-note {
+  margin: 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.planner-open {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--muted);
+  text-decoration: none;
+  transition: color 0.2s ease;
+}
+.planner-open:hover {
+  color: var(--text);
+}
+/* "Just a list" or "Planner project", under the add row */
+.kind-choice {
+  display: flex;
+  gap: 8px;
+  overflow: hidden;
+  margin-top: -8px;
+}
+.kind-choice .choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 13px;
+  border-radius: var(--r-pill);
+  border: var(--bw) solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+  transition:
+    color 0.2s ease,
+    border-color 0.2s ease;
+}
+.kind-choice .choice:hover {
+  color: var(--text);
+  border-color: var(--line-hi);
+}
+/* The focused option is the one Enter picks, so focus is the highlight (no ring). */
+.kind-choice .choice:is(:focus, :focus-visible) {
+  outline: none;
+  color: var(--text);
+  border-color: var(--line-hi);
+  background: var(--track);
+}
+
 /* inside a project */
 .project-body {
   overflow: hidden;
